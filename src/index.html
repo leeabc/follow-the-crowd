@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>從眾</title>
+<meta name="description" content="廣場上的人，都在看別人怎麼做。你先做，他們就會跟。">
+<meta name="theme-color" content="#120d1c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta property="og:title" content="從眾">
+<meta property="og:description" content="廣場上的人，都在看別人怎麼做。你先做，他們就會跟。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='11' fill='%231b1230'/%3E%3Cg fill='%23594a86'%3E%3Ccircle cx='12' cy='14' r='4'/%3E%3Ccircle cx='36' cy='14' r='4'/%3E%3Ccircle cx='12' cy='34' r='4'/%3E%3C/g%3E%3Cg fill='%23ff6a48'%3E%3Ccircle cx='24' cy='13' r='4.500'/%3E%3Ccircle cx='36' cy='34' r='4.500'/%3E%3Ccircle cx='24' cy='37' r='4.500'/%3E%3C/g%3E%3Ccircle cx='24' cy='25' r='6.500' fill='%23ffc24a'/%3E%3C/svg%3E">
+<style>/*STYLE*/</style>
+</head>
+<body data-phase="boot">
+<canvas id="stage" aria-label="廟前廣場上的人群"></canvas>
+<div id="float" aria-hidden="true"></div>
+<header id="board">
+  <div class="row"><b id="night"></b><span id="flops" role="img"></span><button class="btn round" id="folk" aria-label="今晚有誰"></button><button class="btn round" id="menu" aria-label="設定與說明"></button></div>
+  <div class="heat"><span><b id="now">0</b><span id="goal"></span></span><span id="may"></span></div>
+  <div class="bar"><i id="maybe"></i><i id="got"></i></div>
+  <div class="follow"><span id="mine"></span><span id="next"></span></div>
+  <div id="share" class="bar"><i id="ours"></i><i id="theirs"></i></div>
+  <p id="trouble"></p>
+  <ul id="laws"></ul>
+</header>
+<footer id="hand">
+  <div class="acts"><div id="turns"></div><button class="btn go" id="rest" hidden>收場</button></div>
+  <div id="cards"></div>
+</footer>
+<div id="chain" aria-hidden="true"><b>0</b><em>拍</em><small></small><span></span></div>
+<div id="guest" role="status"></div>
+<div id="bubble" role="status"></div>
+<div id="say" role="status"></div>
+<div id="screen" class="on" data-kind="boot"><div class="boot"><h1>從眾</h1><i id="load"><i></i></i><p>大家正在過來</p></div></div>
+<div id="toast" role="status"></div>
+<div id="finger" hidden aria-hidden="true"></div>
+<script type="text/plain" id="font-licenses">/*LICENSES*/</script>
+<script type="text/plain" id="builder">/*BUILDER*/</script>
+<script type="module">/*SCRIPT*/</script>
+</body>
+</html>

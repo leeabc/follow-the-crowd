@@ -1,0 +1,153 @@
+/** What only this square needs to draw: its night sky, its paving, the people, the marks at their feet and the haze between the lamps. The rest comes with the engine. */
+import { DEPTH, ENGINE, FRAME, FULL, HEAD, LIGHT, library, NOISE, PAINT, SHADOW, SKY, swarmShaders } from "@leeabc/engine";
+import { DYE, HINGE, WHO } from "./models/people.ts";
+
+const n3 = (v: readonly number[]) => v.map((x) => x.toFixed(4)).join(", ");
+
+/** Thin clouds over a night in summer, painted once into a cube map: cover, lit from above, lit from the town below, silver lining. */
+const CLOUDS = `${HEAD}${FULL}
+@group(0) @binding(2) var tile: sampler;${NOISE}
+struct Face { m: mat3x3f }
+@group(1) @binding(0) var<uniform> C: Face;
+@fragment fn fs(u: U) -> @location(0) vec4f { let d = normalize(C.m * vec3f(u.uv * 2. - 1., 1.)); let p = d.xz / (abs(d.y) + .22); let up = ss(-.02, .25, d.y);
+  let a = hills(vec3f(p * .11, .2)); let b = hills(vec3f(p * vec2f(.31, .42) + a, .6)); let c = hills(vec3f(p * .9 + b * .4, .1)); let k = saturate((a * .55 + b * .35 + c * .2 - .5) * 3.2) * up;
+  let lift = hills(vec3f(p * .31 + vec2f(.05, -.08) + a, .6)); return vec4f(k * .82, saturate(.55 + (b - lift) * 3.) * k, saturate(.45 + (lift - b) * 3.) * k, k * (1. - k)) ; }`;
+
+/** Night over a small town: stars, the moon, mountains, and windows far away. */
+const BACK = `${HEAD}${FRAME}${NOISE}${SKY}${FULL}
+fn stars(w: vec3f) -> f32 { var s = 0.; for (var k = 0; k < 2; k++) { let q = w * (44. + f32(k) * 41.); let c = floor(q); let h = h21(c.xy + c.z * 17.3 + f32(k) * 5.); if (h > .80) { let d = length(fract(q) - .5 - (vec3f(h11(h * 91.), h11(h * 37.), h11(h * 53.)) - .5) * .6); s += exp(-d * d * 260.) * (.4 + pow(h11(h * 777.), 5.) * 7.) * (.7 + .3 * sin(F.time * 1.7 + h * 900.)); } } return s; }
+@fragment fn fs(u: U) -> @location(0) vec4f { let a = F.inv * vec4f(u.uv.x * 2. - 1., 1. - u.uv.y * 2., 1., 1.); /* The camera always looks down, so the sky begins well below the true horizon. */
+  var d = normalize(a.xyz / a.w - F.eye); d = normalize(vec3f(d.x, d.y + .2, d.z)); let k = textureSampleLevel(clouds, lin, d, 0.); let clear = 1. - k.r;
+  var c = veiled(d, k) + F.stars * clear * stars(d) * vec3f(.8, .9, 1.15) * ss(.02, .10, d.y) * 1.5;
+  let m = acos(clamp(dot(d, F.moonW), -1., 1.)) / .027; let r = m * m; let q = (d - F.moonW) / .027; let sea = hills(q * .16 + .3) * .6 + hills(q * .45 + .7) * .4;
+  c = mix(c, vec3f(1.05, 1., .86) * (.45 + 1.2 * sea) * (1.2 - .45 * r), F.moonDisc * ss(1.03, .97, m) * (clear * .75 + .25)); c += F.moonDisc * vec3f(.42, .46, .62) * (exp(-r * .10) * .34 + exp(-m * .22) * .10) * (.4 + .6 * clear);
+  /* Two ranges of hills, the nearer one with lights on its foot. */
+  let az = atan2(d.x, -d.z);
+  for (var i = 0; i < 2; i++) { let f = f32(i); let ridge = .085 - .045 * f + (hills(vec3f(az * (.16 + .1 * f), .3 + f * .4, .5)) - .5) * (.24 - .06 * f) + (hills(vec3f(az * (.9 + f), .7, .2 + f)) - .5) * .035; let in_ = ss(.0025, -.0025, d.y - ridge); if (in_ <= 0.) { continue; }
+    var hill = mix(mix(F.horizon, F.zenith, .5) * .55, F.nadir, .35 + .3 * f); hill += F.horizon * .5 * exp(-max(0., d.y + .02) * 26.);
+    let g = vec2f(az * 150., d.y * 190.); let cell = floor(g); let h = h21(cell + f * 31.); let p = fract(g) - .5 - (vec2f(h11(h * 71.), h11(h * 43.)) - .5) * .5; let lamp = step(1. - .30 * f * ss(.05, -.02, d.y) - .02, h) * exp(-dot(p, p) * 26.) * F.stars;
+    hill += mix(vec3f(1.6, .85, .32), vec3f(.8, 1., 1.4), step(.8, h11(h * 97.))) * lamp * (.55 + .45 * sin(F.time * (1. + h) + h * 80.)) * 1.3; c = mix(c, hill, in_); }
+  return vec4f(grit(enc(max(c, vec3f(0.))), u.at.xy), 1.); }`;
+
+/** What the ground is up to: rings of light that run over it, the oval the crowd stands in, how wet it is, and how much of a party. */
+const FLOOR = `
+struct Floor { pulse: array<vec4f, 4>, tone: array<vec4f, 4>, oval: vec2f, wet: f32, party: f32 }
+@group(1) @binding(0) var<uniform> G: Floor;
+`;
+/** Granite slabs laid in rows, and in rings where the crowd stands, around a plum blossom in the middle. */
+const GROUND = `${HEAD}${FRAME}${NOISE}${SKY}${SHADOW}${LIGHT}${FLOOR}
+struct V { @builtin(position) at: vec4f, @location(0) pos: vec3f }
+@vertex fn vs(@builtin(vertex_index) i: u32) -> V { let p = vec3f((f32(i & 1u) * 2. - 1.) * 62., 0., (f32(i >> 1u) * 2. - 1.) * 52. - 14.); return V(F.vp * vec4f(p, 1.), p); }
+/* Distance to the nearest joint and the number of the slab. */
+fn slabs(p: vec2f, size: vec2f) -> vec3f { let r = floor(p.y / size.y); let u = vec2f(p.x + md(r, 2.) * size.x * .5 + h11(r * 3.7) * .3, p.y); let e = size * .5 - abs(fract(u / size) - .5) * size; return vec3f(min(e.x, e.y), floor(u.x / size.x), r); }
+@fragment fn fs(v: V) -> @location(0) vec4f { let p = v.pos.xz; let foot = max(length(dpdx(p)), length(dpdy(p))); let V_ = normalize(F.eye - v.pos); let far = 1. - saturate(foot * 3.2);
+  let e = p / G.oval; let R = length(e); let an = atan2(e.y, e.x); let mean = (G.oval.x + G.oval.y) * .5; let rad = R * mean; let inside = ss(1.075, 1.07, R);
+  let row = floor(rad / .92); let turns = max(6., floor(6.2832 * (row + .5) * .92 / 1.5)); let t = an / 6.2832 * turns + h11(row * 1.9); let ring = vec3f(min(.46 - abs(fract(rad / .92) - .5) * .92, (.5 - abs(fract(t) - .5)) * 1.5), md(floor(t), turns), row + 90.); let flag = slabs(p, vec2f(1.7, .85));
+  let s = select(flag, ring, inside > .5); let id = h21(s.yz + 3.7); let n1 = hills(vec3f(p * .045, .3)); let n2 = hills(vec3f(p * .37, .6)); let n3 = hills(vec3f(p * 1.7, .1));
+  var alb = mix(vec3f(.150, .148, .160), vec3f(.215, .20, .19), id); alb = mix(alb, mix(vec3f(.215, .125, .105), vec3f(.27, .175, .14), id), inside * step(.5, fract(row * .25)) * .9); alb *= .72 + .34 * n2 + .22 * (n3 - .5) * far;
+  /* A blossom of five petals, and a ring of brass where the crowd ends. */
+  let petal = rad - 2.35 - .75 * abs(sin(an * 2.5)); let bloom = ss(.03 + foot, -.03, abs(petal) - .085) + ss(.03 + foot, -.03, abs(rad - .85) - .06); let rim = ss(.03 + foot, -.02, abs(R - 1.06) * mean - .09); let brass = saturate(bloom * inside + rim);
+  alb = mix(alb, vec3f(.62, .43, .17), brass); let joint = ss(.012, .045 + foot * .8, s.x); alb *= mix(.60 + .36 * (1. - far), 1., joint);
+  var N = normalize(vec3f((textureSample(noise, tile, vec3f(p * .9, .2)).xy - .5) * .16 * far + (vec2f(id, h11(id * 77.)) - .5) * .05, 1.).xzy);
+  /* Rain gathers where the ground lies low, and rings where drops fall. */
+  let pool = ss(.50, .62, n1 + .10 * n2) * G.wet; let damp = max(pool, G.wet * .55); if (G.wet > 0.) { let c = p * 2.6; let i = floor(c); let h = h21(i); let age = fract(F.time * (.9 + .5 * h) + h * 7.); let q = fract(c) - .5; let l = length(q); N = normalize(N + vec3f(q.x, 0., q.y) / max(l, .05) * sin((l - age * .5) * 46.) * ss(.07, 0., abs(l - age * .5)) * (1. - age) * .30 * pool * far); N = normalize(mix(N, vec3f(0., 1., 0.), pool * .7)); }
+  let rough = mix(mix(.78 - .16 * id, .32, brass), .10, damp); alb *= 1. - .38 * damp; let sh = shadow(v.pos, vec3f(0., 1., 0.), v.at.xy, .0015); let lamp = glowAt(v.pos);
+  var col = shade(v.pos, N, V_, alb, rough, brass * .85, 1., N, sh, 0., lamp);
+  /* A wet floor shows every lamp again, drawn out towards the eye; a dry polished one a little of it. */
+  let way = -normalize(V_.xz + 1e-4); let shine = .05 + .6 * damp + .22 * brass; var mirror = vec3f(0.); for (var i = 1; i < 5; i++) { let f = f32(i); mirror += textureSampleLevel(glow, lin, (p + way * f * 1.1 + N.xz * 1.8) * F.board.xy + .5, 0.).rgb * (.42 / f); }
+  col += mirror * shine * (.04 + .96 * pow(1. - saturate(dot(N, V_)), 4.)) * 1.7;
+  for (var i = 0; i < 4; i++) { let k = G.pulse[i]; if (k.w <= 0.) { continue; } let d = length(p - k.xy) - k.z; let wave = exp(-d * d * 1.8) * 1.1 + exp(-max(0., -d) * .55) * step(d, 0.) * .16; col += G.tone[i].rgb * wave * k.w * (alb * 2.4 + .10) * (.55 + .8 * step(.45, id) * joint); }
+  /* When it is a real party, slabs light up on their own, never two neighbours in one colour. */
+  if (G.party > 0. && inside > .5) { let beat = floor(F.time * 2.); let h = h21(s.yz + beat * 7.); let on = step(1. - .34 * G.party, h) * (1. - fract(F.time * 2.)); let hue = h11(h * 91. + 3.) * 6.2832; col += (1. + cos(vec3f(hue, hue - 2.094, hue + 2.094))) * on * joint * .42 * G.party; }
+  /* The town beyond the square lies in the dark. */
+  let dim = ss(46., 20., length(p * vec2f(.8, 1.) + vec2f(0., 4.))); col = mix(F.nadir * .5, col, dim);
+  return vec4f(grit(enc(max(col, vec3f(0.))), v.at.xy), 1.); }`;
+
+/** Rings, discs and arrows on the ground at people's feet. */
+const MARK = `${HEAD}${FRAME}
+struct V { @builtin(position) at: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat, either) c: vec4f, @location(2) @interpolate(flat, either) k: vec2f }
+/* place: x, z, half width, look. */
+@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) at: vec4f, @location(1) c: vec4f) -> V { let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 2. - 1.; return V(F.vp * vec4f(at.x + q.x * at.z, .015 + .004 * at.w, at.y + q.y * at.z, 1.), q, c, vec2f(at.w, at.x + at.y)); }
+@fragment fn fs(v: V) -> @location(0) vec4f { let r = length(v.q); let w = fwidth(r) * 1.2; let k = i32(v.k.x + .5); var a = 0.; let T = F.time;
+  switch k {
+    case 0: { a = exp(-r * r * 3.2) * ss(1., .6, r); }
+    case 1: { a = ss(.10 + w, .10, abs(r - .84)) + exp(-r * r * 3.) * .22; }
+    case 2: { let an = atan2(v.q.y, v.q.x); a = ss(.09 + w, .09, abs(r - .84)) * ss(-.2, .2, sin(an * 4. + T * 2.4)) + exp(-r * r * 4.) * .10; }
+    case 3: { let l = max(abs(v.q.x), abs(v.q.y)); a = ss(.08 + w, .08, abs(l - .78)) * step(.36, min(abs(v.q.x), abs(v.q.y)) / .78) + exp(-r * r * 3.) * .12; }
+    case 4: { a = ss(.05 + w, .05, abs(r - .5 - .42 * fract(T * .9 + v.k.y * .37))) * (1. - fract(T * .9 + v.k.y * .37)); }
+    default: { a = ss(.055 + w, .055, abs(r - .90)) + ss(.05 + w, .05, abs(r - .66 - .05 * sin(T * 5.))) * .6 + exp(-r * r * 2.) * .35; }
+  }
+  return vec4f(enc(v.c.rgb * v.c.a * a), 0.); }`;
+
+/** The people and their animals, posed here from a handful of numbers each. */
+const FOLK = `${HEAD}${FRAME}
+struct V { @builtin(position) at: vec4f, @location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) rest: vec3f, @location(3) @interpolate(flat, either) mat: u32, @location(4) @interpolate(flat, either) look: vec4f, @location(5) @interpolate(flat, either) own: vec4f }
+fn rx(a: f32) -> mat3x3f { let s = sin(a); let c = cos(a); return mat3x3f(1., 0., 0., 0., c, s, 0., -s, c); }
+fn ry(a: f32) -> mat3x3f { let s = sin(a); let c = cos(a); return mat3x3f(c, 0., -s, 0., 1., 0., s, 0., c); }
+fn rz(a: f32) -> mat3x3f { let s = sin(a); let c = cos(a); return mat3x3f(c, s, 0., -s, c, 0., 0., 0., 1.); }
+/* at: place, size. turn: yaw, lean forward, lean sideways, crouch. arms: left up and out, right up and out. gait: stride, phase, nod, head turned. look: two lots, how lit, who. own: light carried. */
+@vertex fn vs(@location(0) pos: vec3f, @location(1) nrm: vec4f, @location(2) uv: vec2f, @location(3) tag: vec4f, @location(4) at: vec4f, @location(5) turn: vec4f, @location(6) arms: vec4f, @location(7) gait: vec4f, @location(8) look: vec4f, @location(9) own: vec4f) -> V {
+  var p = pos; var n = nrm.xyz; let part = u32(tag.y * 255. + .5); let who = u32(look.w + .5); let w = sin(gait.y) * gait.x;
+  var h = vec3f(0.); var m = mat3x3f(1., 0., 0., 0., 1., 0., 0., 0., 1.);
+  if (who == ${WHO.indexOf("cat")}u || who == ${WHO.indexOf("dog")}u) { let hip = select(${HINGE.cat.toFixed(2)}, ${HINGE.dog.toFixed(2)}, who == ${WHO.indexOf("dog")}u); let paw = part == 6u || part == 7u;
+    if (paw) { h = vec3f(0., hip, select(-.13, .13, p.z > 0.)); m = rx(select(-w, w, part == 6u) * .42); } else if (part == 8u) { h = vec3f(0., hip + .1, -.16); m = ry(arms.x); } else if (part == 5u) { h = vec3f(0., hip + .1, .12); m = ry(gait.w) * rx(gait.z); }
+    p = m * (p - h) + h; n = m * n; if (!paw || p.z < 0.) { p.y = max(p.y - turn.w * select(saturate(.6 - p.z * 2.), 1., paw) * hip * .62, 0.); } }
+  else { switch part {
+      case 1u, 2u: { h = vec3f(0., ${HINGE.hip.toFixed(2)}, 0.); m = rx(select(w, -w, part == 1u) * .75); }
+      case 3u: { h = vec3f(${n3(HINGE.shoulder)}, 0.); m = rz(arms.y) * rx(-arms.x); }
+      case 4u: { h = vec3f(-${n3(HINGE.shoulder)}, 0.); m = rz(-arms.w) * rx(-arms.z); }
+      case 5u: { h = vec3f(0., ${HINGE.neck.toFixed(2)}, 0.); m = ry(gait.w) * rx(gait.z); }
+      default: {} }
+    p = m * (p - h) + h; n = m * n; if (part != 1u && part != 2u) { let b = rz(turn.z) * rx(turn.y); let q = vec3f(0., ${HINGE.hip.toFixed(2)}, 0.); p = b * (p - q) + q; n = b * n; } p.y *= 1. - .3 * turn.w; }
+  let M = ry(turn.x); let q = at.xyz + M * p * at.w; return V(F.vp * vec4f(q, 1.), q, M * n, pos, u32(nrm.w * 127. + .5), look, own); }
+`;
+const hex = (c: string) => {
+  const n = parseInt(c.slice(1), 16);
+  return `vec3f(${[n >> 16, (n >> 8) & 255, n & 255].map((v) => ((v / 255) ** 2.2).toFixed(3)).join(", ")})`;
+};
+/** Picks one of a few dyes by lot. */
+const dyes = (name: string, colours: readonly string[]) => `fn ${name}(h: f32) -> vec3f { ${colours.slice(0, -1).map((c, i) => `if (h < ${((i + 1) / colours.length).toFixed(3)}) { return ${hex(c)}; }`).join(" ")} return ${hex(colours.at(-1)!)}; }`;
+const DRESSED = `${FOLK}${NOISE}${SKY}${SHADOW}${LIGHT}${PAINT}
+/* Whoever is quick to follow wears light clothes, whoever is slow wears dark ones: the crowd can be read like a map. */
+${dyes("bright", ["#ffe0a3", "#a9ecd4", "#ffc4b0", "#bfe3ff", "#f4f7a8", "#ffd1e6"])}
+${dyes("mid", ["#3f86c9", "#cf6a4a", "#5a9e62", "#c79038", "#8a6fc0", "#3f9aa0", "#c2566e"])}
+${dyes("legs", ["#2f3b55", "#4a4038", "#23242c", "#5a5a60", "#3b4a3f"])}
+${dyes("locks", ["#2a211d", "#382720", "#50342a", "#26242e", "#6b442c"])}
+${dyes("silk", ["#e8452f", "#f2b134", "#2f8fc4", "#48b07a", "#c0417f", "#f3ead7"])}
+/* Coats of fur by lot, in one, two or three colours. */
+fn fur(dog: bool, h: f32, p: vec3f) -> vec3f { let patchy = step(.18, sin(p.z * 19. + h * 40.) * sin(p.x * 21. + p.y * 15. + h * 17.)); let stripe = ss(.1, .5, sin(p.z * 62. + p.y * 18.)); let pale = vec3f(.72, .66, .56);
+  if (!dog) { if (h < .4) { return mix(vec3f(.72, .32, .07), vec3f(.38, .13, .02), stripe); } if (h < .6) { return vec3f(.035, .033, .04); } return mix(pale, mix(vec3f(.6, .25, .06), vec3f(.05, .04, .04), step(0., p.z)), patchy); }
+  if (h < .4) { return vec3f(.62, .38, .14); } if (h < .7) { return mix(pale, vec3f(.26, .12, .05), patchy); } return mix(pale, vec3f(.10, .10, .11), step(.33, p.y)); }
+@fragment fn fs(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f { let N = normalize(v.nrm) * select(-1., 1., front); let V_ = normalize(F.eye - v.pos); let A = P.a[v.mat]; let B = P.b[v.mat]; let ty = u32(B.y + .5); var alb = A.rgb; var emi = vec3f(0.);
+  switch u32(B.w + .5) {
+    case ${DYE.bright}u: { alb = bright(v.look.x); } case ${DYE.mid}u: { alb = mid(v.look.x) * .85; } case ${DYE.dark}u: { alb = A.rgb * (.75 + .5 * v.look.x); } case ${DYE.trousers}u: { alb = legs(v.look.y); } case ${DYE.hair}u: { alb = locks(v.look.y); }
+    case ${DYE.blonde}u: { alb = select(select(vec3f(.95, .62, .20), vec3f(1., .28, .55), v.look.y < .66), vec3f(.32, .75, .95), v.look.y < .33); } case ${DYE.cat}u: { alb = fur(false, v.look.y, v.rest); } case ${DYE.dog}u: { alb = fur(true, v.look.y, v.rest); }
+    case ${DYE.silk}u: { alb = silk(v.look.x); emi = alb * v.own.rgb * v.look.z * .10; } case ${DYE.couple}u: { alb = select(vec3f(.40, .62, .95), vec3f(1., .42, .55), v.look.x < .5); } default: {}
+  }
+  if (ty == 9u) { emi += select(A.rgb * B.z, v.own.rgb * v.own.rgb * 1.1 + v.own.rgb * (.45 + 1.6 * v.own.a), B.w > ${DYE.own - 0.5} && B.w < ${DYE.own + 0.5}); }
+  if (v.pos.y < 0.) { discard; }
+  /* Those who follow stand in a light of their own. */
+  let fr = pow(1. - saturate(dot(N, V_)), 2.5); emi += v.own.rgb * v.look.z * (.02 + .42 * fr + alb * (.10 + .14 * saturate(N.y)));
+  var col = shade(v.pos, N, V_, alb, A.a, B.x, .92, N, shadow(v.pos, N, v.at.xy, .0012), select(.25, 1.2, ty == 12u && B.w > ${DYE.silk - 0.5} && B.w < ${DYE.silk + 0.5}), glowAt(v.pos + N * .25)) + emi;
+  return vec4f(enc(max(col, vec3f(0.))), 1.); }`;
+
+/** Light in the haze over a night market: whatever shines below is seen in the air above it. */
+const HAZE = `${HEAD}${FRAME}${NOISE}${SHADOW}${DEPTH}${FULL}
+@group(0) @binding(8) var glow: texture_2d<f32>;
+struct Fog { steps: f32, party: f32 }
+@group(1) @binding(2) var<uniform> H: Fog;
+@fragment fn fs(u: U) -> @location(0) vec4f { let ray = place(u.uv, deep(u.uv)) - F.eye; let L = min(length(ray), 88.); let d = ray / length(ray); let top = 6.5; let steps = i32(H.steps);
+  /* Only the layer near the ground is worth looking into. */
+  var n = 0.; if (F.eye.y > top) { if (d.y > -.005) { return vec4f(0., 0., 0., 1.); } n = (top - F.eye.y) / d.y; } if (n >= L || steps == 0) { return vec4f(0., 0., 0., 1.); }
+  let st = (L - n) / H.steps; var t = n + st * ign(u.at.xy); var T = 1.; var acc = vec3f(0.);
+  for (var i = 0; i < 14; i++) { if (i >= steps) { break; } let p = F.eye + d * t; let den = F.mist * exp(-max(p.y, 0.) * .42) * (.45 + 1.1 * textureSampleLevel(noise, tile, p * .035 + vec3f(F.time * .006, 0., F.time * .004), 0.).w); let a = 1. - exp(-den * st);
+    let g = textureSampleLevel(glow, lin, p.xz * F.board.xy + .5, 0.).rgb; let c = cover(p); let sh = textureSampleCompareLevel(shade_map, cmp, saturate(c.xy), c.z - .001); acc += T * a * (F.keyCol * .05 * sh + F.ambUp * .30 + g * .38); T *= 1. - a; t += st; }
+  return vec4f(acc, T); }`;
+
+/** Grains bounce off the ground and off nothing else. */
+const WORLD = `fn meet(p: ptr<function, vec3f>, v: ptr<function, vec3f>, bounce: f32) { let a = *p; if (a.y < .02) { *p = vec3f(a.x, .02, a.z); let b = *v; *v = vec3f(b.x * .7, abs(b.y) * bounce, b.z * .7); } }`;
+export const GRAINS = swarmShaders(WORLD);
+
+export const OWN = library({ clouds: CLOUDS, back: BACK, ground: GROUND, mark: MARK, folk: DRESSED, folkCaster: FOLK, haze: HAZE });
+/** Everything the game draws with, for `bun run shaders`. */
+export const SHADERS = { ...ENGINE, ...OWN, ...GRAINS };

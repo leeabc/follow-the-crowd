@@ -1,0 +1,620 @@
+import { grid, pauseAudio, playMood, prepareAudio, setCrowd, setVolumes, sfx, unlockAudio } from "./audio.ts";
+import { ASK_EVERY, ASK_FROM, CUPS, FLOPS, KIND_IDS, LAST_NIGHT, LAWS, MAX_RANK, MOVES, RANK_STEP, RUNGS, SECRETS } from "./content.ts";
+import type { Kind, SecretId } from "./content.ts";
+import { Director } from "./director.ts";
+import { open as openGpu } from "@leeabc/engine";
+import { GLSL } from "./gfx/glsl.ts";
+import { canPlay, canRest, circle, glimpse, goalOf, newGame, square, step, troubleOf } from "./rules.ts";
+import type { Action, Event, Stake, State } from "./rules.ts";
+import { firstTime, persist, save, today } from "./save.ts";
+import { $, fmt, Hud } from "./view/hud.ts";
+import { diagram, ICON } from "./view/icons.ts";
+import { about } from "./view/people.ts";
+import { Stage } from "./view/stage.ts";
+
+/** The renderer needs WebGPU or at least WebGL2; without them there is no game to show. */
+function needGpu(e: unknown): never {
+  $("#screen").innerHTML = `<div class="boot"><h1>從眾</h1><p>這個遊戲需要 WebGPU 或 WebGL2。請換一個比較新的瀏覽器，或打開硬體加速。</p></div>`;
+  throw e;
+}
+let stage: Stage;
+try {
+  const canvas = $<HTMLCanvasElement>("#stage"), only = new URLSearchParams(location.search).get("gpu");
+  // `?gpu=webgl2` or `?gpu=webgpu` holds the game to one way of drawing: to compare the two, and for machines the newer one fails on.
+  const gpu = await openGpu(canvas, GLSL, only === "webgl2" || only === "webgpu" ? only : undefined);
+  // The run is saved, so starting over loses nothing.
+  void gpu.lost.then((how) => {
+    if (gpu.kind === "webgpu" && (how === "refused" || performance.now() < 20_000)) location.search = "?gpu=webgl2";
+    else location.reload();
+  });
+  stage = new Stage(canvas, gpu);
+} catch (e) {
+  needGpu(e);
+}
+const hud = new Hud(stage), director = new Director(stage, hud);
+const screen = $("#screen"), toast = $("#toast"), finger = $("#finger"), canvas = stage.canvas;
+
+type Phase = "boot" | "title" | "play" | "busy" | "choose" | "ask" | "end";
+let phase: Phase = "boot";
+let run: State | null = null;
+let daily: string | null = null;
+/** Secrets first found during this run, listed on the end screen. */
+let found: SecretId[] = [];
+/** The move in hand, and the person it is aimed at. */
+let held = 0;
+let over: number | null = null;
+
+const pause = (seconds: number) => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  setTimeout(resolve, seconds * 1000);
+  return promise;
+};
+
+// ---- the frame around the picture ----
+
+function enter(p: Phase) {
+  phase = p;
+  document.body.dataset.phase = p;
+  frame();
+}
+/** Tells the camera which part of the window is free. */
+function frame() {
+  const W = innerWidth, H = innerHeight, wide = W > H, box = (q: string) => screen.querySelector(q)?.getBoundingClientRect();
+  if (phase === "title" || phase === "boot") stage.insets = wide ? { top: 0, right: 0, bottom: 0, left: W * 0.3 } : { top: (box(".pitch")?.bottom ?? H * 0.25) + 4, right: 0, bottom: H - (box(".menu")?.top ?? H * 0.6) + 4, left: 0 };
+  else if (phase === "end") stage.insets = { top: 10, right: 0, bottom: H * (wide ? 0.3 : 0.42), left: 0 };
+  else if (phase === "ask") stage.insets = { top: 20, right: 10, bottom: Math.min(H * 0.6, (box(".asking")?.height ?? H * 0.4) + 40), left: 10 };
+  else stage.insets = hud.insets();
+}
+function applySettings() {
+  stage.speed = save.fast ? 1.7 : 1;
+  stage.calm = save.calm;
+  setVolumes(save.sfx, save.music);
+}
+function open(kind: string, html: string) {
+  screen.dataset.kind = kind;
+  screen.innerHTML = html;
+  screen.classList.add("on");
+  hud.pictures(screen);
+}
+function close() {
+  screen.classList.remove("on");
+  screen.innerHTML = "";
+}
+
+let guide: Animation | null = null;
+/** A fingertip that taps somebody, over and over, until the player does something. */
+function point(seat: number | null) {
+  guide?.cancel();
+  guide = null;
+  finger.hidden = seat === null;
+  if (seat === null) return;
+  const [x, y] = stage.spot(seat), at = `translate(${x}px, ${y}px)`;
+  guide = finger.animate([
+    { transform: `${at} translate(3rem, 3rem) scale(1.3)`, opacity: 0 }, { transform: `${at} scale(1.15)`, opacity: 1, offset: 0.3 }, { transform: `${at} scale(0.8)`, opacity: 1, offset: 0.42 }, { transform: `${at} scale(1.15)`, opacity: 1, offset: 0.54 },
+    { transform: `${at} scale(1.15)`, opacity: 1, offset: 0.85 }, { transform: `${at} scale(1.3)`, opacity: 0 },
+  ], { duration: 1700, iterations: Infinity, easing: "ease-in-out" });
+}
+
+let toasts = Promise.resolve();
+/** Records new secrets at once and announces them one by one without holding up play. */
+function learn(id: SecretId) {
+  if (save.secrets.includes(id)) return;
+  save.secrets.push(id);
+  found.push(id);
+  persist();
+  const n = save.secrets.length;
+  toasts = toasts.then(async () => {
+    toast.innerHTML = `<small>發現祕密 ${n}／${Object.keys(SECRETS).length}</small><b>${SECRETS[id].name}</b><span>${SECRETS[id].done}</span>`;
+    toast.classList.add("on");
+    sfx.secret();
+    await pause(2.4);
+    toast.classList.remove("on");
+    await pause(0.4);
+  });
+}
+const reveal = (events: Event[]) => events.forEach((e) => e.t === "secret" && learn(e.id));
+function remember() {
+  save.run = run && run.phase !== "over" ? run : null;
+  save.runDaily = daily;
+  persist();
+}
+
+// ---- playing ----
+
+/** Hands control to the player. */
+function ready() {
+  const s = run;
+  if (!s) return;
+  held = Math.min(held, s.hand.length - 1);
+  applySettings();
+  hud.sync(s, goalOf(s), held);
+  hud.rest(canRest(s));
+  enter("play");
+  hud.say(advice(s));
+}
+function advice(s: State): string | null {
+  const first = s.night === 1 && !s.played;
+  // The camera is still settling when the crowd has just come.
+  if (first && !save.tips.includes("play")) setTimeout(() => phase === "play" && over === null && !run?.played && point(square(s).at.get(64 * 128 + 64) ?? 0), 900);
+  if (first && firstTime("tap")) return "點一個人，看看誰會跟著他做。";
+  if (s.night === 1 && s.played === 1 && firstTime("late")) return "越晚跟的人，熱度越高。連鎖越長越好。";
+  if (s.night === 1 && s.played === 2 && firstTime("almost")) return "腳下有圈圈在閃的人，只差一個人就會跟。";
+  if (s.night === 2 && !s.played && firstTime("light")) return "衣服越亮越容易跟，越暗越難。";
+  if (s.night === 3 && !s.played && firstTime("boss")) return "紫色的是對手。他身邊有 4 個人跟你，他就投降。";
+  if (canRest(s) && firstTime("rest")) return "熱度夠了。可以收場，也可以再衝。";
+  if (s.night === 2 && s.played === 1 && firstTime("share")) return "收場時越多人在跟，熱度乘越多倍。";
+  if (s.night === 4 && !s.played && firstTime("trouble")) return "每四個晚上，會有一次特別的狀況。";
+  return null;
+}
+
+/** Shows whom a move would sway if it began here. */
+function aim(seat: number | null, tapped = false) {
+  const s = run;
+  if (seat === over && !tapped) return;
+  over = seat;
+  const { people } = stage;
+  if (!s || seat === null || phase !== "play" || !s.hand[held]) {
+    people.hint = null;
+    return hud.note(null);
+  }
+  point(null);
+  const p = s.crowd[seat]!, k = about(p.kind, p.boss), ok = canPlay(s, held, seat), beats = ok ? glimpse(s, held, seat) : [], dark = troubleOf(s) === "dark", move = s.hand[held]!;
+  const warmed = move === "hype" ? circle(square(s), seat, 2) : [], now = beats[0]?.length ?? 0, later = beats.slice(1).map((w) => w.length);
+  people.hint = { seat, beats, warmed, ok };
+  if (ok) sfx.hover(Math.min(1, later.reduce((a, b) => a + b, 0) / 14));
+  const mate = p.mate >= 0 ? s.crowd[p.mate] : null;
+  hud.note(`<b>${k.name}</b>${p.act === 1 ? `<i>正在跟你</i>` : p.act === 2 && !p.boss ? `<i class="bad">跟著對手</i>` : ""}<p>${k.rule}</p>` +
+    (ok ? `<p class="now">${MOVES[move].name}：帶動 ${now} 人${dark ? "，後面看不清楚" : later.length ? `，接著 ${later.join("、")} 人…` : "，沒有人接著跟"}</p>` : `<p class="down">不能從他開始</p>`) +
+    (mate && mate.act !== 1 && ok ? `<p>另一半也會跟</p>` : "") + (tapped && ok ? `<p class="go">再點一次就開始</p>` : ""), seat);
+}
+function pick(i: number) {
+  if (!run?.hand[i]) return;
+  const seat = over;
+  held = i;
+  hud.hold(i);
+  sfx.pick();
+  over = null;
+  aim(seat);
+}
+
+async function act(a: Action) {
+  const s = run;
+  if (!s || phase !== "play") return;
+  const goal = goalOf(s);
+  director.note(s);
+  const events = step(s, a);
+  if (!events.length) return void sfx.nope();
+  if (a.t === "play") firstTime("play");
+  over = null;
+  hud.note(null);
+  hud.say(s.night > 1 && firstTime("hurry") ? "點一下畫面，動作會走快一點。" : null);
+  hud.rest(false);
+  point(null);
+  enter("busy");
+  remember();
+  sfx.drop();
+  // The hand shows at once that the move is spent, but not yet what comes of it.
+  hud.hold(null);
+  await director.play(events, s);
+  reveal(events);
+  if (run !== s) return;
+  switch (s.phase) {
+    case "play": return ready();
+    case "ask": return ask(s);
+    case "choose": return choose(s);
+    default: return finish(s, goal);
+  }
+}
+
+// ---- between two nights ----
+
+function choose(s: State) {
+  applySettings();
+  hud.say(null);
+  hud.flops(s.flops);
+  enter("choose");
+  playMood("choose", s.night);
+  const cold = s.heat < goalOf(s), left = FLOPS - s.flops;
+  open("choose", `
+    <h2 class="${cold ? "bad" : ""}">${cold ? "冷場了" : "散場了"}</h2>
+    <p class="sub">${cold ? `再冷場 ${left} 次，就沒有人要來了。` : ""}選一樣，帶進第 ${s.night + 1} 晚。</p>
+    <div class="choices">${s.offer.map((o, i) => (o.t === "law"
+      ? `<button class="choice" data-do="take" data-i="${i}"><span class="seal" aria-hidden="true">${LAWS[o.id].name[0]}</span><small>風潮${s.laws[o.id] ? `　已有 ${s.laws[o.id]}` : ""}</small><b>${LAWS[o.id].name}</b><p>${LAWS[o.id].text}</p></button>`
+      : `<button class="choice move" data-do="take" data-i="${i}"><span class="seal">${diagram(o.id)}</span><small>新招式 ×2</small><b>${MOVES[o.id].name}</b><p>${MOVES[o.id].text}</p></button>`)).join("")}</div>`);
+  sfx.offer();
+  void stage.pace.adapt();
+}
+async function take(i: number) {
+  const s = run;
+  if (!s || phase !== "choose" || !s.offer[i]) return;
+  step(s, { t: "take", i });
+  sfx.take();
+  close();
+  remember();
+  void nightOf(s, true);
+}
+/** Begins the night the state is standing in, or takes it up where it was left. */
+async function nightOf(s: State, fresh: boolean) {
+  enter("busy");
+  director.halt();
+  stage.cups = null;
+  playMood("night", s.night);
+  director.aimFor(goalOf(s));
+  held = 0;
+  hud.sync(s, goalOf(s), null);
+  hud.rest(false);
+  frame();
+  await stage.tween(0.22, (k) => (stage.fade = 1 - k));
+  void stage.tween(0.5, (k) => (stage.fade = k));
+  if (fresh) await director.open(s);
+  else {
+    stage.show(s, false);
+    director.begin(s, goalOf(s));
+    director.hint(s);
+  }
+  if (run !== s) return;
+  // Whoever has never been seen before is introduced.
+  const here = new Set<Kind | "boss">(s.crowd.map((p) => (p.boss ? "boss" : p.kind)));
+  for (const who of here) if (who === "boss" ? firstTime("met-boss") : !save.met.includes(who)) {
+    if (who !== "boss") save.met.push(who);
+    if (s.night > 1) hud.guest(who);
+  }
+  persist();
+  ready();
+}
+
+// ---- asking the gods ----
+
+const stakeText = (x: Stake) => (x.t === "turn" ? ["少一招", "明天晚上少一招"] : x.t === "flop" ? ["一次冷場", "馬上多一次冷場"] : [`「${LAWS[x.id].name}」`, "這個風潮會少一份"]) as [string, string];
+function ask(s: State) {
+  hud.flops(s.flops);
+  director.ask();
+  playMood("ask", s.night);
+  asking(s);
+  enter("ask");
+  frame();
+}
+/** The panel under the table: first what to put up, then throw after throw. */
+function asking(s: State, last = "") {
+  const { stake, stakes, rung } = s.ask!, ladder = `<ol class="ladder">${RUNGS.map((r, i) => `<li class="${i < rung ? "on" : i === rung ? "next" : ""}">×${r}</li>`).join("")}</ol>`;
+  open("ask", `<div class="asking">
+    <h2>${last || "擲筊問神明"}</h2>
+    ${ladder}
+    ${stake
+      ? `<p class="sub">${rung ? `已經連續 ${rung} 次聖筊。` : ""}擲到陰筊，就會${stakeText(stake)[1]}。</p><div class="ends">${rung < RUNGS.length ? `<button class="btn go big" data-do="throw">擲筊</button>` : ""}${rung ? `<button class="btn big" data-do="keep">收下 ×${RUNGS[rung - 1]}</button>` : ""}</div>`
+      : `<p class="sub">聖筊就往上一格。收下以後，熱度永久加倍。<br>陰筊就輸掉押上的東西。先選要押什麼：</p>
+         <div class="stakes">${stakes.map((x, i) => `<button class="btn" data-do="stake" data-i="${i}"><b>${stakeText(x)[0]}</b><small>${stakeText(x)[1]}</small></button>`).join("")}</div><button class="btn plain" data-do="pass">這次不問</button>`}
+    <p class="odds">${(["yes", "laugh", "no"] as const).map((c) => `<span class="${c}">${CUPS[c].name} ${CUPS[c].odds * 100}%${c === "laugh" ? "（重擲）" : ""}</span>`).join("")}</p></div>`);
+}
+/** One more thing the player wants of the gods. */
+async function plead(a: Action) {
+  const s = run;
+  if (!s || phase !== "ask") return;
+  const rung = s.ask?.rung ?? 0, events = step(s, a);
+  remember();
+  if (a.t === "stake" && s.phase === "ask") return sfx.pick(), asking(s), frame();
+  // Nobody can ask for more while the blocks are in the air, but the panels of the night stay away.
+  phase = "busy";
+  screen.classList.add("away");
+  let answer = "";
+  for (const e of events) {
+    if (e.t === "cups") {
+      await director.cast(e);
+      answer = CUPS[e.cup].name;
+      hud.herald(CUPS[e.cup].name, CUPS[e.cup].text, e.cup === "yes" ? "#ffd76a" : e.cup === "no" ? "#8fb4ff" : "#ffa9c4", 1.5);
+      await stage.wait(e.cup === "no" ? 1.2 : 0.7);
+    } else if (e.t === "blessed") {
+      hud.herald("神明保佑", `從今以後，所有熱度 ×${e.luck.toLocaleString("zh-TW", { maximumFractionDigits: 1 })}`, "#ffd76a", 2.2);
+      await director.blessed(rung);
+    } else if (e.t === "cursed") {
+      sfx.cursed();
+      hud.herald("沒有保佑", stakeText(e.stake)[1], "#8fb4ff", 1.8);
+      await stage.wait(1.4);
+    }
+  }
+  reveal(events);
+  screen.classList.remove("away");
+  if (run !== s) return;
+  if (s.phase === "ask") return asking(s, answer), enter("ask");
+  stage.chill = 0;
+  stage.cups = null;
+  stage.view = "play";
+  stage.show(s, false);
+  stage.people.list = [];
+  choose(s);
+}
+
+function finish(s: State, goal: number) {
+  hud.say(null);
+  const won = s.phase === "won";
+  void (won ? director.triumph() : director.close()).then(() => {
+    if (run !== s) return;
+    enter("end");
+    const best = s.night > save.bestNight || (s.night === save.bestNight && s.total > save.bestHeat);
+    if (best) (save.bestNight = s.night), (save.bestHeat = s.total);
+    const opened = won && !daily && s.rank === save.open && save.open < MAX_RANK ? `<p class="sub">難度 ${++save.open} 開放了。</p>` : "";
+    if (daily && (!save.daily || save.daily.date !== daily || s.total > save.daily.heat)) save.daily = { date: daily, night: s.night, heat: s.total, won };
+    persist();
+    playMood(won ? "title" : "end");
+    open("end", `
+      <h2>${won ? "整座城都在跟你" : s.night > LAST_NIGHT ? `第 ${s.night} 晚，大家回家了` : `第 ${s.night} 晚，沒有人來了`}</h2>
+      ${opened || (won ? `<p class="sub">接下來沒有終點，要的熱度會越來越高。第 ${ASK_FROM} 晚起，每 ${ASK_EVERY} 晚可以擲筊。</p>` : `<p class="sub">最後一晚 ${fmt(s.heat)}／${fmt(goal)} 熱度</p>`)}
+      <div class="tally"><div><b>${fmt(s.total)}</b><span>一共的熱度</span></div><div><b>${s.tally.chain}</b><span>最長的連鎖</span></div><div><b>${fmt(s.tally.swayed)}</b><span>帶動的人</span></div><div><b>${s.tally.full}</b><span>全場都跟</span></div></div>
+      ${found.length ? `<p class="sub">這局發現：${found.map((id) => SECRETS[id].name).join("、")}</p>` : ""}
+      <div class="ends">${won ? `<button class="btn go big" data-do="onward">繼續下去</button>` : `<button class="btn go big" data-do="again">再來一次</button>`}<button class="btn big" data-do="title">回標題</button></div>`);
+  });
+}
+function onward() {
+  const s = run;
+  if (!s) return;
+  close();
+  stage.view = "play";
+  step(s, { t: "onward" });
+  remember();
+  stage.people.disperse();
+  choose(s);
+}
+
+function begin(date: string | null) {
+  daily = date;
+  found = [];
+  const seed = date ? [...`從眾${date}`].reduce((h, c) => Math.imul(h ^ c.codePointAt(0)!, 16777619), 2166136261) : (Math.random() * 2 ** 31) | 0;
+  run = newGame(seed, date ? 0 : save.rank);
+  remember();
+  close();
+  void nightOf(run, true);
+}
+/** Takes up a run that was left. */
+function resume() {
+  const s = (run = save.run);
+  if (!s) return;
+  daily = save.runDaily;
+  found = [];
+  close();
+  director.halt();
+  if (s.phase === "play") return void nightOf(s, false);
+  stage.view = "play";
+  stage.show(s, false);
+  hud.sync(s, goalOf(s), null);
+  director.begin(s, goalOf(s));
+  if (s.phase === "ask") return ask(s);
+  if (s.phase === "choose") return (stage.people.list = []), choose(s);
+  finish(s, goalOf(s));
+}
+
+// ---- title ----
+
+/** Nobody plays on the title, but whoever is touched there begins, and everybody follows. */
+let idle: State = newGame(5);
+function title() {
+  director.halt();
+  run = null;
+  over = null;
+  hud.say(null);
+  hud.note(null);
+  hud.settle();
+  point(null);
+  idle = newGame((Math.random() * 1e6) | 0);
+  // Willing people only, so that every touch is a celebration.
+  idle.crowd.forEach((p, i) => p.mate < 0 && (p.kind = (["easy", "plain", "kid", "easy", "star", "plain", "band", "easy", "elder", "plain", "rebel"] as const)[i % 11]!));
+  stage.cups = null;
+  stage.view = "title";
+  stage.show(idle, false);
+  stage.trouble = null;
+  stage.hour = 0.12;
+  stage.lamps = stage.fade = 1;
+  stage.chill = 0;
+  setCrowd(0, 0);
+  enter("title");
+  playMood("title");
+  welcome();
+}
+function welcome() {
+  const kept = save.run, done = save.daily?.date === today() ? save.daily : null;
+  open("title", `
+    <div><h1 class="logo">從眾</h1><p class="pitch">廣場上的人，都在看別人怎麼做。<br>你先做，他們就會跟。</p></div>
+    <div><div class="menu">
+      ${kept ? `<button class="btn go big" data-do="resume">繼續第 ${kept.night} 晚</button><button class="btn" data-do="start">重新開始</button>` : `<button class="btn go big" data-do="start">開始</button>`}
+      ${save.open ? `<div class="rank"><button class="btn round" data-do="easier" aria-label="降低難度">−</button><span>難度 <b>${save.rank}</b><small>${save.rank ? `每晚要的熱度多 ${Math.round((RANK_STEP ** save.rank - 1) * 100)}%` : "原本的樣子"}</small></span><button class="btn round" data-do="harder" aria-label="提高難度">＋</button></div>` : ""}
+      <button class="btn" data-do="daily">今日挑戰${done ? `<small>最好：${done.won ? "撐過十二晚" : `第 ${done.night} 晚`}</small>` : ""}</button>
+      <div class="two"><button class="btn" data-do="folk">${ICON.book}圖鑑</button><button class="btn" data-do="settings">${ICON.gear}設定</button></div>
+    </div>
+    <p class="best">${save.bestNight ? `最遠到過 <b>第 ${save.bestNight} 晚</b>` : "點一下廣場上的人試試看。"}</p></div>`);
+  frame();
+}
+/** One touch on the title is the whole idea of the game. */
+let stirring = false;
+async function stir(px: number, py: number) {
+  if (stirring || phase !== "title") return;
+  const s = idle, { people } = stage, seat = stage.seatAt(px, py, true) ?? square(s).at.get(64 * 128 + 64)!;
+  if (s.crowd[seat]!.act === 1) return;
+  stirring = true;
+  s.hand = [(["clap", "horn", "stars", "vow"] as const)[Math.floor(Math.random() * 4)]!];
+  s.turns = 9;
+  director.aimFor(Infinity);
+  director.note(s);
+  const events = step(s, { t: "play", hand: 0, seat });
+  await director.play(events.filter((e) => e.t === "move" || (e.t === "wave" && e.act === 1)), s);
+  sfx.cheer(0.8);
+  people.react("cheer", 0, 0, 60, 2);
+  if (phase === "title") for (let i = 0; i < 4; i++) void stage.wait(i * 0.25).then(() => (sfx.firework(), stage.rocket([1.6, 0.8 + i * 0.3, 0.6 + i * 0.4], 1)));
+  await pause(4);
+  if (phase === "title" && idle === s) {
+    people.leave(s.crowd.map((_, i) => i));
+    s.crowd.forEach((p) => (p.act = 0));
+    s.phase = "play";
+    stage.party = stage.glory = 0;
+    setCrowd(0, 0);
+  }
+  stirring = false;
+}
+
+// ---- collection and settings ----
+
+function folk() {
+  const here = run ? new Map<string, number>() : null;
+  run?.crowd.forEach((p) => here!.set(p.boss ? "boss" : p.kind, (here!.get(p.boss ? "boss" : p.kind) ?? 0) + 1));
+  const known = (id: Kind | "boss") => (id === "boss" ? save.tips.includes("met-boss") : save.met.includes(id)), list = ([...KIND_IDS, "boss"] as const).filter((id) => !here || here.has(id));
+  open("sheet", `<div class="sheet"><button class="btn round x" data-do="back" aria-label="關閉">${ICON.close}</button>
+    ${run ? `<h2>今晚有誰</h2>` : `<div class="tabs"><button class="btn" aria-selected="true">人物</button><button class="btn" data-do="secrets">祕密 ${save.secrets.length}／${Object.keys(SECRETS).length}</button></div>`}
+    <p>衣服越亮越容易跟，越暗越難。</p>
+    <ul class="folk">${list.map((id) => (known(id) || here
+      ? `<li><canvas width="240" height="240" data-who="${id}"></canvas><div><b>${about(id === "boss" ? "plain" : id, id === "boss").name}${here ? `<i>${here.get(id)} 人</i>` : ""}</b>${about(id === "boss" ? "plain" : id, id === "boss").rule}</div></li>`
+      : `<li class="no"><span></span><div><b>？</b>還沒遇過</div></li>`)).join("")}</ul></div>`);
+}
+function secrets() {
+  open("sheet", `<div class="sheet"><button class="btn round x" data-do="back" aria-label="關閉">${ICON.close}</button><div class="tabs"><button class="btn" data-do="folk">人物</button><button class="btn" aria-selected="true">祕密 ${save.secrets.length}／${Object.keys(SECRETS).length}</button></div>
+    <ul class="secrets">${(Object.keys(SECRETS) as SecretId[]).map((id) => (save.secrets.includes(id) ? `<li class="got"><b>${SECRETS[id].name}</b>${SECRETS[id].done}</li>` : `<li><b>？</b>${SECRETS[id].hint}</li>`)).join("")}</ul></div>`);
+}
+const SWITCHES = { sfx: "音效", music: "音樂", fast: "動作快一點", calm: "減少晃動" } as const;
+function settings() {
+  open("sheet", `<div class="sheet"><button class="btn round x" data-do="back" aria-label="關閉">${ICON.close}</button><h2>設定</h2>
+    <div>${(Object.keys(SWITCHES) as (keyof typeof SWITCHES)[]).map((id) => `<button class="toggle" data-do="switch" data-id="${id}" aria-pressed="${save[id]}">${SWITCHES[id]}</button>`).join("")}</div>
+    <ol class="how"><li>選一招，點一個人，從他開始。</li><li>身邊夠多人跟，下一個人就會跟。越晚跟的人，熱度越高。</li><li>收場時越多人在跟，熱度乘越多倍。</li><li>紫色的對手會搶人。讓他身邊 4 個人跟你，他就投降。</li><li>每晚的熱度要夠，不夠就冷場。冷場三次就結束。</li></ol>
+    ${run ? `<div class="foot"><button class="btn" data-do="title">存檔，回標題</button><button class="btn" data-do="again">放棄，重新開始</button></div>` : ""}</div>`);
+}
+
+const DO: Record<string, (e: HTMLElement) => void> = {
+  start: () => begin(null),
+  again: () => begin(daily),
+  daily: () => begin(today()),
+  resume,
+  title,
+  onward,
+  folk,
+  secrets,
+  settings,
+  back: () => (run ? close() : welcome()),
+  easier: () => ((save.rank = Math.max(0, save.rank - 1)), persist(), welcome()),
+  harder: () => ((save.rank = Math.min(save.open, save.rank + 1)), persist(), welcome()),
+  take: (e) => void take(Number(e.dataset.i)),
+  stake: (e) => void plead({ t: "stake", i: Number(e.dataset.i) }),
+  pass: () => void plead({ t: "stake", i: null }),
+  throw: () => void plead({ t: "throw" }),
+  keep: () => void plead({ t: "keep" }),
+  switch: (e) => {
+    const id = e.dataset.id as keyof typeof SWITCHES;
+    save[id] = !save[id];
+    e.setAttribute("aria-pressed", String(save[id]));
+    persist();
+    applySettings();
+  },
+};
+
+// ---- input ----
+
+/** A finger put down on the square: whether it has moved, and whether it touched the very person already shown. */
+let press: { x: number; y: number; moved: boolean; sure: boolean } | null = null;
+/** Neighbours closer than this many pixels are hard to tell apart with a fingertip. */
+const FINE = 44;
+const playing = () => phase === "play" && !screen.classList.contains("on");
+/** Under a fingertip nothing can be seen, so what is dragged floats above it. */
+const under = (e: PointerEvent, dragged: boolean) => stage.seatAt(e.clientX, e.clientY - (dragged && e.pointerType !== "mouse" ? 46 : 0), e.pointerType !== "mouse");
+
+$("#cards").addEventListener("pointerdown", (e) => {
+  const card = (e.target as HTMLElement).closest<HTMLElement>(".card");
+  if (card && playing()) pick(Number(card.dataset.i));
+});
+window.addEventListener("pointermove", (e) => {
+  if (!playing()) return;
+  if (press) {
+    if (!press.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 12) return;
+    press.moved = true;
+    return aim(under(e, true), true);
+  }
+  if (e.pointerType === "mouse") aim(e.target === canvas ? under(e, false) : null);
+});
+canvas.addEventListener("pointerdown", (e) => {
+  if (phase === "title") return void stir(e.clientX, e.clientY);
+  // Whoever has seen enough may hurry things along.
+  if (phase === "busy" && run) stage.speed = (save.fast ? 1.7 : 1) * 2.4;
+  if (!playing()) return;
+  hud.say(null);
+  point(null);
+  const seat = under(e, false);
+  if (e.pointerType === "mouse") return aim(seat);
+  press = { x: e.clientX, y: e.clientY, moved: false, sure: seat !== null && seat === over };
+  if (press.sure) return;
+  aim(seat, true);
+  // Where people stand close together the camera bends over them, and stays there until the move is made.
+  stage.bend(seat !== null && stage.grain < FINE ? seat : null);
+});
+canvas.addEventListener("pointerup", (e) => {
+  const p = press, at = stage.g.pick(e.clientX, e.clientY, 0.4, true);
+  press = null;
+  if (!playing()) return;
+  const beast = under(e, false) === null || e.pointerType === "mouse" ? stage.people.beastAt(at[0], at[2]) : null;
+  if (beast) {
+    sfx.chirp(beast);
+    if (beast === "cat") learn("cat");
+    if (under(e, false) === null) return;
+  }
+  // There is no taking back a move, so a tap first shows what it would do.
+  if (over !== null && (e.pointerType === "mouse" ? under(e, false) === over : p?.sure && !p.moved)) void act({ t: "play", hand: held, seat: over });
+});
+window.addEventListener("pointercancel", () => (press = null));
+screen.addEventListener("click", (e) => {
+  const el = (e.target as HTMLElement).closest<HTMLElement>("[data-do]");
+  if (!el) return void (phase === "title" && screen.dataset.kind === "title" && stir(e.clientX, e.clientY));
+  sfx.click();
+  DO[el.dataset.do!]!(el);
+});
+$("#menu").addEventListener("click", () => playing() && (sfx.page(), settings()));
+$("#folk").addEventListener("click", () => playing() && (sfx.page(), folk()));
+$("#rest").addEventListener("click", () => playing() && void act({ t: "rest" }));
+
+/** Someone steered to with the arrow keys. */
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (screen.classList.contains("on")) return void (["sheet"].includes(screen.dataset.kind!) && DO.back!(screen));
+    if (playing()) settings();
+    return;
+  }
+  const s = run;
+  if (!playing() || !s) return;
+  const way = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[e.key], n = Number(e.key);
+  if (n >= 1 && n <= s.hand.length) return pick(n - 1);
+  if (e.key === "r" || e.key === "R") return void (canRest(s) && act({ t: "rest" }));
+  if ((e.key === "Enter" || e.key === " ") && document.activeElement?.tagName !== "BUTTON") return void (over !== null && act({ t: "play", hand: held, seat: over }));
+  if (!way) return;
+  e.preventDefault();
+  const { list } = stage.people, from = over === null ? null : list[over]!;
+  if (!from) return aim(square(s).at.get(64 * 128 + 64) ?? 0);
+  // Whoever stands nearest in that direction.
+  let best = over, near = Infinity;
+  for (const j of square(s).near[over!]!) {
+    const b = list[j]!, dx = b.hx - from.hx, dz = b.hz - from.hz, off = -(dx * way[0] + dz * way[1]);
+    if (off < -0.3 && off < near) (near = off), (best = j);
+  }
+  aim(best);
+});
+window.addEventListener("resize", () => {
+  stage.resize();
+  frame();
+  const s = run ?? idle;
+  stage.turn(s);
+});
+window.addEventListener("contextmenu", (e) => e.preventDefault());
+document.addEventListener("visibilitychange", () => pauseAudio(document.hidden));
+for (const t of ["pointerdown", "pointerup", "keydown"] as const) window.addEventListener(t, unlockAudio);
+
+// ---- opening ----
+
+stage.onFrame = (dt) => hud.place(dt);
+stage.clock = grid;
+applySettings();
+stage.resize();
+stage.show(idle, false);
+{
+  const bar = $("#load i"), all = stage.needs;
+  let built = 0;
+  await Promise.all([stage.g.open(), ...all.map((m) => stage.g.load(m).then(() => (bar.style.width = `${(++built / all.length) * 100}%`)))]);
+}
+prepareAudio();
+// Measuring takes a moment and looks odd, so the loading screen stays until it is over: whoever sees the title can play.
+stage.view = "title";
+stage.update(0);
+await stage.tune();
+title();
+stage.update(0);
+stage.start();
