@@ -336,7 +336,9 @@ export class People {
   private scars: { x: number; z: number; size: number; c: P3; age: number }[] = [];
   private pose: Pose = { ...REST };
   private time = 0;
-  private tick = 0;
+  /** Seconds since the places of the sticks were last noted, and whether they are to be noted now. */
+  private lapse = 0;
+  private note = false;
 
   constructor(private sparks: Sparks) {}
 
@@ -481,7 +483,9 @@ export class People {
   /** `glow` is the light on the ground, which everyone with a light of their own adds to. */
   update(dt: number, glow: Float32Array) {
     this.time += dt;
-    this.tick++;
+    // Thirty places a second, however many pictures are drawn of them.
+    this.note = (this.lapse += dt) > 0.03;
+    if (this.note) this.lapse = 0;
     this.clear();
     this.markCount = 0;
     this.scars = this.scars.filter((s) => (s.age += dt) < 2.6);
@@ -605,8 +609,8 @@ export class People {
       // Together a dance runs through the crowd from the middle outwards.
       DANCES[dance](o, mine && routine ? t - far * 0.11 : t, b.x);
       if (b.act === 1) o.hop *= 0.8 + 0.7 * this.energy;
-      if (dance === "idle") this.idle(b, o, t, eye);
-      else if (mine) (b.look *= 0.9), (b.nod = -0.12);
+      if (dance === "idle") this.idle(b, o, t, dt, eye);
+      else if (mine) (b.look *= Math.exp(-dt * 6.3)), (b.nod = -0.12);
       b.stride += (o.stride - b.stride) * Math.min(1, dt * 9);
       if (o.stride) b.phase += dt * 13;
       const way = b.act === 1 ? 0.3 * Math.sin(t * 0.8 + b.coat * 6) : b.face, turn = Math.atan2(Math.sin(way - b.yaw), Math.cos(way - b.yaw));
@@ -657,10 +661,10 @@ export class People {
     o.hop = Math.abs(Math.sin(b.phase)) * 0.05;
   }
   /** Waiting: shifting from foot to foot, looking about, talking. Whoever lacks but one neighbour can hardly stand still. */
-  private idle(b: Body, o: Pose, t: number, eye: Body | null) {
+  private idle(b: Body, o: Pose, t: number, dt: number, eye: Body | null) {
     const s = Math.sin(this.time * 0.9 + b.coat * 20);
     o.tilt = 0.035 * s;
-    if ((b.glance -= 0.016) < 0) {
+    if ((b.glance -= dt) < 0) {
       b.glance = between(1.5, 5);
       b.nod = b.kind === "stiff" ? 0.34 : between(-0.1, 0.12);
       b.look = between(-0.8, 0.8);
@@ -731,10 +735,10 @@ export class People {
   }
   /** Bows of light behind both sticks. */
   private wave(b: Body) {
-    const { trail, pose: p, glow, size } = b, s = Math.sin(b.yaw) * size, c = Math.cos(b.yaw) * size, step = this.tick & 1;
+    const { trail, pose: p, glow, size } = b, s = Math.sin(b.yaw) * size, c = Math.cos(b.yaw) * size;
     for (const side of [0, 1]) {
       const at = side * TRAIL * 3, up = side ? p.ru : p.lu, out = side ? p.ro : p.lo, long = ARM * Math.cos(out), z = long * Math.sin(up), x = (side ? -1 : 1) * (HINGE.shoulder[0] + ARM * Math.sin(out + 0.36)), y = HINGE.shoulder[1] - long * Math.cos(up);
-      if (step) trail.copyWithin(at + 3, at, at + TRAIL * 3 - 3);
+      if (this.note) trail.copyWithin(at + 3, at, at + TRAIL * 3 - 3);
       trail[at] = b.x + c * x + s * z;
       trail[at + 1] = b.y + y * (1 - 0.3 * p.crouch) * size;
       trail[at + 2] = b.z - s * x + c * z;

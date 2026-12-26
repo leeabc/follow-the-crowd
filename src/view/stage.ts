@@ -278,19 +278,22 @@ export class Stage {
     const dt = real * this.speed * this.slow, { people, sparks } = this;
     this.time += dt;
     this.g.time = this.time;
-    // Tweens may start others while they run; those begin next frame.
-    const now = this.tweens;
-    this.tweens = [];
-    for (const w of now) {
-      w.t += dt;
-      const k = Math.min(1, w.t / Math.max(1e-6, w.time));
-      w.f(w.ease(k));
-      if (k < 1) this.tweens.push(w);
-      else w.done();
+    // Acts scatter their sparks step by step, sixty steps a second, however few pictures are drawn of them.
+    for (let i = 0, steps = Math.max(1, Math.round(real * 60)); i < steps; i++) {
+      // Tweens may start others while they run; those begin with the next step.
+      const now = this.tweens;
+      this.tweens = [];
+      for (const w of now) {
+        w.t += dt / steps;
+        const k = Math.min(1, w.t / Math.max(1e-6, w.time));
+        w.f(w.ease(k));
+        if (k < 1) this.tweens.push(w);
+        else w.done();
+      }
     }
     // Everybody dances to the music that is playing, and not to a clock of their own.
     const { step, wait } = this.clock(), four = people.beat * 4, off = 1 - wait / step - (four % 1), drift = off > 0.5 ? off - 1 : off < -0.5 ? off + 1 : off;
-    people.beat += real / (step * 4) + drift * 0.03;
+    people.beat += real / (step * 4) + drift * Math.min(1, real * 1.8);
     const beat = Math.floor(people.beat);
     people.energy = Math.min(1, this.party + this.glory * 0.1);
     people.party = this.party;
@@ -589,7 +592,7 @@ export class Stage {
   }
   /** Paints what is there, `tall` units of it around the height `mid`, seen a little from above. */
   private sitting(tall: number, mid: number) {
-    const { g, fade, chill, party, hush } = this, size = 240, out = document.createElement("canvas"), kept = { eye: g.eye, target: g.target, fov: g.fov, focus: g.focus, bounds: g.bounds, time: g.time, roll: g.roll };
+    const { g, fade, chill, party, hush } = this, size = 360, out = document.createElement("canvas"), kept = { eye: g.eye, target: g.target, fov: g.fov, focus: g.focus, bounds: g.bounds, time: g.time, roll: g.roll };
     const { w, h } = g, side = Math.min(w, h);
     this.solo = true;
     this.fade = 1;

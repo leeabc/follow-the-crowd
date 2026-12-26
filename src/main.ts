@@ -311,7 +311,7 @@ function choose(s: State) {
     <p class="sub">${word}</p>
     <div class="choices">${s.offer.map((o, i) => (o.t === "law"
       ? `<button class="choice" data-do="take" data-i="${i}"><span class="seal" aria-hidden="true">${LAWS[o.id].name[0]}</span><small>風潮${s.laws[o.id] ? `　已有 ${s.laws[o.id]}` : ""}</small><b>${LAWS[o.id].name}</b><p>${LAWS[o.id].text}</p></button>`
-      : `<button class="choice move" data-do="take" data-i="${i}"><span class="seal"><canvas width="240" height="240" data-who="${o.id}"></canvas>${diagram(o.id)}</span><small>新招式 ×2</small><b>${MOVES[o.id].name}</b><p>${MOVES[o.id].text}</p></button>`)).join("")}</div>`);
+      : `<button class="choice move" data-do="take" data-i="${i}"><span class="seal"><canvas data-who="${o.id}"></canvas>${diagram(o.id)}</span><small>新招式 ×2</small><b>${MOVES[o.id].name}</b><p>${MOVES[o.id].text}</p></button>`)).join("")}</div>`);
   sfx.offer();
   void stage.pace.adapt();
 }
@@ -355,7 +355,7 @@ async function nightOf(s: State, fresh: boolean) {
     const boss = who === "boss", k = about(boss ? "plain" : who, boss);
     director.point(s.crowd.flatMap((p, i) => (p.boss === boss && (boss || p.kind === who) ? [i] : [])));
     sfx.offer();
-    await card(`<div class="face"><canvas width="240" height="240" data-who="${who}"></canvas><p><small>今晚新來的</small><b>${k.name}</b>${who === "guard" ? "" : ring(boss ? 4 : KINDS[who].needs, 0, boss ? "#8a6bff" : KINDS[who].c)}<span>${k.rule}</span></p></div>`, "知道了");
+    await card(`<div class="face"><canvas data-who="${who}"></canvas><p><small>今晚新來的</small><b>${k.name}</b>${who === "guard" ? "" : ring(boss ? 4 : KINDS[who].needs, 0, boss ? "#8a6bff" : KINDS[who].c)}<span>${k.rule}</span></p></div>`, "知道了");
   }
   persist();
   if (run !== s) return;
@@ -374,7 +374,7 @@ async function card(html: string, go: string) {
 }
 /** The whole game in three pictures. */
 const HOW = `<ol class="how">
-  <li><canvas width="240" height="240" data-who="stomp"></canvas><p><b>點一個人，跳過去</b>落地把身邊的人震起來，他們就開始跳。</p></li>
+  <li><canvas data-who="stomp"></canvas><p><b>點一個人，跳過去</b>落地把身邊的人震起來，他們就開始跳。</p></li>
   <li><span class="rings">${ring(1, 1, KINDS.kid.c)}${ring(2, 1, KINDS.easy.c)}${ring(3, 1, KINDS.plain.c)}</span><p><b>腳下有幾格，就等幾個人</b>旁邊有人跳，格子就亮。全亮，他也跟著跳。</p></li>
   <li><span class="formula"><b>連鎖</b>→<b>沸騰</b></span><p><b>連鎖夠長，全場沸騰</b>每個人都少等 1 個。八成的人在跳，就過關。</p></li>
 </ol>`;
@@ -589,7 +589,7 @@ function idols() {
   open("title", `
     <div><h2 class="where">${next ? `${next.temple}到了` : "請哪一尊神？"}</h2><p class="pitch">${next ? `${next.folk}。這一站請誰帶頭？` : `${g.temple}：${g.folk}`}</p></div>
     <div><div class="menu gods">
-      <div class="idols">${ROUTE.map((id) => `<button class="idol" data-do="god" data-id="${id}" aria-pressed="${id === chosen}" style="--c:${GODS[id].c}"><canvas width="240" height="240" data-who="god ${id}"></canvas><b>${GODS[id].name}</b></button>`).join("")}</div>
+      <div class="idols">${ROUTE.map((id) => `<button class="idol" data-do="god" data-id="${id}" aria-pressed="${id === chosen}" style="--c:${GODS[id].c}"><canvas data-who="god ${id}"></canvas><b>${GODS[id].name}</b></button>`).join("")}</div>
       <p class="gift"><b>${g.name}</b><span>${g.who}</span>${g.gift}</p>
       ${bound === "twelve" && save.open ? `<div class="rank"><button class="btn round" data-do="easier" aria-label="降低難度">−</button><span>難度 <b>${save.rank}</b><small>${save.rank ? "人更難帶，也更慢沸騰" : "原本的樣子"}</small></span><button class="btn round" data-do="harder" aria-label="提高難度">＋</button></div>` : ""}
       <div class="off">${next ? "" : `<button class="btn" data-do="title">返回</button>`}<button class="btn go big" data-do="go">${next ? "進廟" : "出發"}</button></div>
@@ -664,7 +664,7 @@ const tabs = (on: "folk" | "deities" | "secrets") => `<div class="tabs">${([["fo
 function deities() {
   open("sheet", `<div class="sheet"><button class="btn round x" data-do="back" aria-label="關閉">${ICON.close}</button>${tabs("deities")}
     <p>每尊神有自己的廟，也有自己的本事。</p>
-    <ul class="folk">${ROUTE.map((id) => `<li><canvas width="240" height="240" data-who="god ${id}"></canvas><div><b>${GODS[id].name}<i>${GODS[id].temple}</i></b>${GODS[id].gift}<br>${GODS[id].folk}</div></li>`).join("")}</ul></div>`);
+    <ul class="folk">${ROUTE.map((id) => `<li><canvas data-who="god ${id}"></canvas><div><b>${GODS[id].name}<i>${GODS[id].temple}</i></b>${GODS[id].gift}<br>${GODS[id].folk}</div></li>`).join("")}</ul></div>`);
 }
 function folk() {
   const here = run ? new Map<string, number>() : null;
@@ -674,7 +674,7 @@ function folk() {
     ${run ? `<h2>今晚有誰</h2>` : `${tabs("folk")}`}
     <p>腳下有幾格，就要等幾個人跳。</p>
     <ul class="folk">${list.map((id) => (known(id) || here
-      ? `<li><canvas width="240" height="240" data-who="${id}"${save.calm ? "" : " data-many"}></canvas><div><b>${about(id === "boss" ? "plain" : id, id === "boss").name}${here ? `<i>${here.get(id)} 人</i>` : ""}</b>${about(id === "boss" ? "plain" : id, id === "boss").rule}</div>${id === "guard" ? "" : ring(id === "boss" ? 4 : KINDS[id].needs, 0, id === "boss" ? "#8a6bff" : KINDS[id].c)}</li>`
+      ? `<li><canvas data-who="${id}"${save.calm ? "" : " data-many"}></canvas><div><b>${about(id === "boss" ? "plain" : id, id === "boss").name}${here ? `<i>${here.get(id)} 人</i>` : ""}</b>${about(id === "boss" ? "plain" : id, id === "boss").rule}</div>${id === "guard" ? "" : ring(id === "boss" ? 4 : KINDS[id].needs, 0, id === "boss" ? "#8a6bff" : KINDS[id].c)}</li>`
       : `<li class="no"><span></span><div><b>？</b>還沒遇過</div></li>`)).join("")}</ul></div>`);
 }
 function secrets() {

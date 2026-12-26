@@ -55,7 +55,7 @@ export class Hud {
     this.shown.par = parOf(s);
     this.simmer(s.chain, feverAt(s));
     this.won(s.passed);
-    this.cards.innerHTML = s.hand.map((id, i) => `<button class="card${held === i ? " held" : ""}" data-i="${i}"><span class="art"><canvas width="240" height="240" data-who="${id}"></canvas>${diagram(id)}</span><span class="what"><b>${MOVES[id].name}</b><small>${MOVES[id].text}</small></span></button>`).join("");
+    this.cards.innerHTML = s.hand.map((id, i) => `<button class="card${held === i ? " held" : ""}" data-i="${i}"><span class="art"><canvas data-who="${id}"></canvas>${diagram(id)}</span><span class="what"><b>${MOVES[id].name}</b><small>${MOVES[id].text}</small></span></button>`).join("");
     this.pictures(this.cards);
     this.left(s.turns, s.pushes);
   }
@@ -83,6 +83,8 @@ export class Hud {
     const g = c.getContext("2d")!;
     for (let look = 0; ; look++) {
       const p = await this.stage.portrait(of, look);
+      c.width = p.width;
+      c.height = p.height;
       g.drawImage(p, 0, 0);
       c.classList.add("ready");
       if (!("many" in c.dataset)) return;
