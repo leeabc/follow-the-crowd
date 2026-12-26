@@ -1,13 +1,13 @@
 /** Acts out what the rules decided, one event after another, with picture and sound in step with the music. */
 import { grid, playMood, setCrowd, sfx } from "./audio.ts";
-import { GLORY, gloryOf, LAWS, MOVES, TROUBLES } from "./content.ts";
+import { GLORY, gloryOf, GODS, LAWS, LEGS, MOVES, STAY, TROUBLES } from "./content.ts";
 import type { LawId, MoveId } from "./content.ts";
 import { rgb } from "@leeabc/engine/math";
 import type { P3 } from "@leeabc/engine/math";
-import { cells, clone, crewOf, feverAt, parOf, square, troubleOf, turnout } from "./rules.ts";
+import { cells, clone, crewOf, feverAt, parOf, shrineOf, square, troubleOf, turnout } from "./rules.ts";
 import type { Event, State, Why } from "./rules.ts";
 import { ACTS, GOLD, impact } from "./view/acts.ts";
-import { fmt } from "./view/hud.ts";
+import { fmt, nightName } from "./view/hud.ts";
 import type { Hud } from "./view/hud.ts";
 import { arc, confetti, hue, pillar, pop, scaled, sigh, skyLantern, spray, tie } from "./view/magic.ts";
 import { hueOf, RIVAL } from "./view/people.ts";
@@ -130,6 +130,7 @@ export class Director {
         case "rival": await this.rival(e); break;
         case "dawn": await this.dawn(e); break;
         case "flop": await this.flop(e); break;
+        case "travel": await this.depart(); break;
       }
     }
     if (me !== this.turnOf || s.phase === "push") return;
@@ -168,7 +169,11 @@ export class Director {
     if (me !== this.turnOf) return;
     void st.tween(0.35, (k) => (st.hush = Math.min(st.hush, 0.4 * (1 - k))));
     if (next?.t === "wave") {
-      if (fresh.size) this.join([...fresh], 1);
+      if (fresh.size) {
+        // Whom no blow has reached 月老 has on a thread.
+        if (this.seen.god === "yue") for (const i of fresh) tie(st.sparks, people.prince, people.list[i]!, [2.4, 0.3, 0.7]);
+        this.join([...fresh], 1);
+      }
       this.seen.flow.chain = next.beat;
       this.tell(next.beat, next.crew);
       sfx.beat(next.beat, next.who.length, false);
@@ -493,7 +498,7 @@ export class Director {
   }
   private async flop(e: Of<"flop">) {
     const st = this.stage;
-    sfx.flop(e.flops);
+    sfx.flop(Math.max(1, e.flops));
     this.hud.curtain(true);
     this.hud.herald("冷場了", `還差 ${e.short} 個人`, "#8fb4ff", 2);
     st.people.react("sad", 0, 0, 60, 3);
@@ -501,6 +506,18 @@ export class Director {
     await st.wait(1.4);
     st.people.disperse();
     await st.wait(0.7);
+  }
+  /** 起駕: three salutes, and everybody who came sets out behind the god for the next temple. */
+  private async depart() {
+    const st = this.stage;
+    sfx.depart();
+    st.view = "feast";
+    this.hud.curtain(true);
+    this.hud.herald("起駕！", "鑼鼓開路，往下一間廟走", "#ffcf6a", 3.4);
+    for (let i = 0; i < 3; i++) void st.wait(0.1 + i * 0.35).then(() => (st.shake(0.3), st.strike(0.2), pillar(st.sparks, (i - 1) * 4, -st.people.round[1] - 2, GOLD, 1.2, 7)));
+    for (let i = 0; i < 8; i++) void st.wait(0.8 + i * 0.22).then(() => (sfx.firework(), st.rocket(hue(i * 0.9), 1.1)));
+    await st.wait(0.7);
+    await st.depart();
   }
   /** The run is over: the lamps go out one after another, and somebody sweeps the square. */
   async close() {
@@ -526,11 +543,11 @@ export class Director {
 
   /** Tonight's crowd comes running, and the night says what it wants. */
   async open(s: State) {
-    const st = this.stage, trouble = troubleOf(s);
-    st.hour = Math.min(0.9, 0.1 + s.night * 0.06);
+    const st = this.stage, trouble = troubleOf(s), here = GODS[shrineOf(s)], fresh = s.tour ? s.tour.leg === 0 : (s.night - 1) % STAY === 0, great = s.tour?.leg === LEGS - 1, goal = `${s.turns} 招內，讓 ${turnout(s).line} 個人跳起來`;
+    st.hour = s.tour ? 0.12 + s.tour.leg * 0.24 : Math.min(0.9, 0.1 + s.night * 0.06);
     st.show(s, true);
     this.begin(s);
-    this.hud.herald(`第 ${s.night} 晚`, trouble ? `${TROUBLES[trouble].name}：${TROUBLES[trouble].text}` : `${s.turns} 招內，讓 ${turnout(s).line} 個人跳起來`, trouble ? "#9fb6ff" : "#ffcf7a", trouble ? 2.4 : 1.8);
+    this.hud.herald(fresh ? `${here.temple}` : great ? "大醮！" : nightName(s), trouble ? `${TROUBLES[trouble].name}：${TROUBLES[trouble].text}` : fresh ? `${here.folk}。${goal}` : goal, trouble ? "#9fb6ff" : fresh ? here.c : "#ffcf7a", trouble || fresh ? 2.4 : 1.8);
     if (trouble) sfx.trouble(trouble);
     await st.wait(1);
   }

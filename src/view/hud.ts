@@ -1,8 +1,8 @@
 /** Everything written over the picture: the night, who dances and how many have to, the chain, the acts, and words that hang over the square. */
-import { FLOPS, GLORY, gloryOf, LAWS, MOVES, PASS, TROUBLE_EVERY, TROUBLES } from "../content.ts";
-import type { LawId, MoveId } from "../content.ts";
+import { FLOPS, GLORY, gloryOf, GODS, LAWS, LEGS, MOVES, PASS, TROUBLE_EVERY, TROUBLES } from "../content.ts";
+import type { GodId, LawId, MoveId } from "../content.ts";
 import type { Who } from "../gfx/models/people.ts";
-import { feverAt, parOf, troubleOf } from "../rules.ts";
+import { feverAt, parOf, shrineOf, troubleOf } from "../rules.ts";
 import type { State } from "../rules.ts";
 import { diagram, ICON } from "./icons.ts";
 import type { Stage } from "./stage.ts";
@@ -14,6 +14,8 @@ export function fmt(n: number): string {
   return Math.round(n).toLocaleString("zh-TW");
 }
 
+/** What a night is called: by its number in a run, by temple and number on a procession, where the last one at a temple is the great one. */
+export const nightName = (s: State, on = 0) => (s.tour ? (s.tour.leg + on === LEGS - 1 ? "大醮" : `第 ${s.tour.leg + on + 1} 晚`) : `第 ${s.night + on} 晚`);
 interface Tag { el: HTMLElement; x: number; y: number; z: number; born: number; life: number }
 
 export class Hud {
@@ -40,8 +42,9 @@ export class Hud {
 
   /** Redraws the panels from the state. */
   sync(s: State, held: number | null) {
-    const trouble = troubleOf(s), next = Math.ceil((s.night + 1) / TROUBLE_EVERY) * TROUBLE_EVERY, coming = troubleOf(s, next);
-    $("#night").textContent = `第 ${s.night} 晚`;
+    const trouble = troubleOf(s), next = Math.ceil((s.night + 1) / TROUBLE_EVERY) * TROUBLE_EVERY, coming = s.tour ? null : troubleOf(s, next);
+    $("#night").innerHTML = s.tour ? `${GODS[shrineOf(s)].temple}<small>${nightName(s)}</small>` : nightName(s);
+    $("#flops").hidden = !!s.tour;
     $("#trouble").innerHTML = trouble ? `<b>${TROUBLES[trouble].name}</b>${TROUBLES[trouble].text}` : coming && next - s.night <= 2 ? `第 ${next} 晚<b>${TROUBLES[coming].name}</b>${TROUBLES[coming].text}` : "";
     $("#trouble").classList.toggle("now", !!trouble);
     this.flops(s.flops);
@@ -72,9 +75,9 @@ export class Hud {
   }
   /** Fills in portraits as soon as they are painted. Where there are many of a kind, one after another comes to the window. */
   pictures(from: ParentNode) {
-    for (const c of from.querySelectorAll<HTMLCanvasElement>("canvas[data-who]")) void this.sitters(c, c.dataset.who as Who | MoveId);
+    for (const c of from.querySelectorAll<HTMLCanvasElement>("canvas[data-who]")) void this.sitters(c, c.dataset.who as Who | MoveId | `god ${GodId}`);
   }
-  private async sitters(c: HTMLCanvasElement, of: Who | MoveId) {
+  private async sitters(c: HTMLCanvasElement, of: Who | MoveId | `god ${GodId}`) {
     const g = c.getContext("2d")!;
     for (let look = 0; ; look++) {
       const p = await this.stage.portrait(of, look);

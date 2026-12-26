@@ -1,6 +1,6 @@
 /** Plays many runs with players of different skill, to see where the difficulty really is. Usage: bun sim.ts [runs] [skill,skill] */
-import { LAST_NIGHT } from "../src/content.ts";
-import type { LawId, MoveId } from "../src/content.ts";
+import { LAST_NIGHT, ROUTE } from "../src/content.ts";
+import type { GodId, LawId, MoveId } from "../src/content.ts";
 import { almost, cells, clone, glimpse, newGame, parOf, square, step } from "../src/rules.ts";
 import type { Action, State } from "../src/rules.ts";
 
@@ -27,6 +27,7 @@ export const player = (who: Skill, rand: () => number): Bot => (s) => {
   const skill = who === "casual" ? (rand() < 0.5 ? "novice" : "reader") : who, any = <T>(of: readonly T[]) => of[Math.floor(rand() * of.length)]!;
   switch (s.phase) {
     case "won": return { t: "onward" };
+    case "travel": return { t: "visit", god: (process.env.GOD as GodId) ?? any(ROUTE) };
     case "ask": {
       // How many times yes this player wants before leaving it at that; with none, the gods are left alone.
       const want = Number(process.env.ASK ?? 2), { stake, stakes, rung } = s.ask!;
@@ -73,11 +74,12 @@ export const player = (who: Skill, rand: () => number): Bot => (s) => {
 if (import.meta.main) {
   const runs = Number(process.argv[2] ?? 40), rank = Number(process.env.RANK ?? 0), end = Number(process.env.END ?? LAST_NIGHT);
   for (const name of (process.argv[3]?.split(",") ?? ["novice", "casual", "reader"]) as Skill[]) {
-    const rand = lottery(7), bot = player(name, rand), by = Array.from({ length: end + 1 }, () => ({ heat: [] as number[], share: 0, chain: [] as number[], acts: 0, n: 0, full: 0, won: 0, boil: 0, pass: [] as number[] })), ends: number[] = [];
+    const rand = lottery(7), bot = player(name, rand), by = Array.from({ length: end + 1 }, () => ({ heat: [] as number[], share: 0, chain: [] as number[], acts: 0, n: 0, full: 0, won: 0, boil: 0, pass: [] as number[], level: [] as number[] })), ends: number[] = [];
     let wins = 0;
     for (let i = 0; i < runs; i++) {
-      const s = newGame(1000 + i * 77, rank);
+      const s = newGame(1000 + i * 77, { rank, god: (process.env.GOD as GodId) ?? ROUTE[i % ROUTE.length], tour: !!process.env.TOUR });
       while (s.phase !== "over" && !(s.phase === "won" && end <= LAST_NIGHT) && s.night <= end) {
+        by[s.night]!.level.push(s.level);
         const night = s.night, par = parOf(s), all = s.crowd.filter((p) => p.kind !== "guard").length, mine = () => s.crowd.filter((p) => p.act === 1).length;
         let dancing = mine(), heat = s.heat;
         for (const e of step(s, bot(s))) {
@@ -104,6 +106,7 @@ if (import.meta.main) {
     line("full houses %", (b) => (b.full / b.n) * 100);
     line("chain p50", (b) => mid(b.chain));
     line("chain p90", (b) => mid(b.chain, 0.9));
+    line("level", (b) => mid(b.level));
     line("acts", (b) => b.acts / b.n);
   }
 }

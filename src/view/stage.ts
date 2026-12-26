@@ -7,14 +7,19 @@ import type { Draw, Gpu, Throw } from "@leeabc/engine";
 import { trs } from "@leeabc/engine/math";
 import type { P3 } from "@leeabc/engine/math";
 import { GLORY } from "../content.ts";
-import type { MoveId, TroubleId } from "../content.ts";
+import type { GodId, MoveId, TroubleId } from "../content.ts";
 import { Engine, LAMPS, MOON } from "../gfx/engine.ts";
 import type { Frame } from "../gfx/engine.ts";
 import { CAST, ITEMS, LOOKS } from "../gfx/models/people.ts";
 import type { Who } from "../gfx/models/people.ts";
+import { MODELS } from "../gfx/models.ts";
+import { dollOf, SHRINE_MODELS, SHRINES } from "../gfx/models/shrines/index.ts";
 import { KEY, lightAt } from "../gfx/nightlight.ts";
+import { shrineOf } from "../rules.ts";
 import type { State } from "../rules.ts";
 import { EMBLEMS, LENT } from "./emblems.ts";
+import { fairOf, flock, procession } from "./fair.ts";
+import type { Arrival, Comer } from "./fair.ts";
 import { confetti, dust, firework, flame, hue, rain, skyLantern, smoke } from "./magic.ts";
 import { People } from "./people.ts";
 import { layout } from "./yard.ts";
@@ -28,6 +33,8 @@ export const ease = {
   line: (k: number) => k,
 };
 interface Tween { t: number; time: number; f: (k: number) => void; done: () => void; ease: (k: number) => number }
+/** What a god leaves behind in the air: a colour, and whether it rises like fire or hangs like dust. */
+const WAKE: Record<GodId, P3 | null> = { nezha: null, mazu: [0.3, 1.5, 1.3], guan: [1.9, 0.9, 0.25], tudi: [2, 1.4, 0.35], yue: [2.2, 0.5, 1], xie: [0.45, 0.8, 2.4] };
 /** From high over the crowd to play, low among them for the title, and from the far side of the square with temple and sky for a feast. */
 export type View = "play" | "title" | "feast" | "table";
 const PITCH: Record<View, number> = { play: 0.8, title: 0.2, feast: 0.31, table: 0.27 };
@@ -46,6 +53,9 @@ export class Stage {
   readonly pace: Pace;
 
   view: View = "play";
+  /** Whose temple stands behind the square, and how many a procession has left behind. */
+  shrine: GodId = "nezha";
+  private stops = 0;
   /** 0 at dusk, 1 deep in the night. */
   hour = 0.3;
   trouble: TroubleId | null = null;
@@ -67,11 +77,16 @@ export class Stage {
   /** The two wooden blocks over their table: place, turn, and whether they are there. */
   cups: { on: number; at: [P3, P3]; turn: [P3, P3] } | null = null;
   onFrame: (dt: number) => void = () => {};
+  /** Something has come to join the fair. */
+  arrives: (kind: Arrival) => void = () => {};
   /** Seconds per sixteenth of the music and until the next one. */
   clock: () => { step: number; wait: number } = () => ({ step: 0.125, wait: 0 });
 
   private tweens: Tween[] = [];
   private props: Prop[] = [];
+  private comers: Comer[] = [];
+  /** Seconds since something was last heard to come. */
+  private quiet = 0;
   private lights: Lamp[] = [];
   private glow = new Float32Array(LAMPS.cols * LAMPS.rows * 4);
   private base = new Float32Array(LAMPS.cols * LAMPS.rows * 4);
@@ -116,7 +131,10 @@ export class Stage {
     return innerWidth < innerHeight;
   }
   show(s: State, enter: boolean) {
+    this.shrine = shrineOf(s);
+    this.stops = s.tour?.stop ?? 0;
     this.people.settle(s, this.turned, enter);
+    this.lead(s.god);
     this.furnish();
     this.sparks.clear();
     this.rings = [];
@@ -124,6 +142,15 @@ export class Stage {
     this.lent.clear();
     this.party = this.glory = 0;
     if (!enter) this.snapped = true;
+  }
+  /** Puts a god at the head of the crowd. */
+  lead(god: GodId) {
+    this.people.follow(god);
+    this.people.tame = god === "guan";
+  }
+  /** Fetches a temple with all that stands around it, and whoever is to dance there. */
+  async fetch(shrine: GodId, god: GodId) {
+    await Promise.all([...Object.keys(SHRINE_MODELS).filter((name) => name.split(" ")[1] === shrine || name === `ride ${god}`), dollOf(god), dollOf(god, true)].filter((name) => MODELS[name]).map((name) => this.g.load(name)));
   }
   /** The screen has been turned, and the crowd turns with it. */
   turn(s: State) {
@@ -133,10 +160,11 @@ export class Stage {
     this.snapped = true;
   }
   private furnish() {
-    const { props, lamps, extras } = layout(this.people.round, this.turned);
+    const { round } = this.people, { props, lamps, extras } = layout(round, this.turned, this.shrine), fair = fairOf(round, this.turned, this.stops, this.touched ? 26 : 58);
     this.props = props;
     this.lights = lamps;
-    this.people.invite(extras);
+    this.comers = fair.comers;
+    this.people.invite([...extras, ...fair.extras]);
     this.base.fill(0);
     for (const l of lamps) this.pour(l);
   }
@@ -276,6 +304,7 @@ export class Stage {
     people.murmur(dt);
     if (!this.solo && !this.cups) this.dazzle(beat !== this.last, dt);
     this.last = beat;
+    this.swell(dt);
     this.wonders(dt);
     this.trauma = Math.max(0, this.trauma - real * 1.7);
     this.push *= Math.exp(-real * 7);
@@ -284,6 +313,30 @@ export class Stage {
     for (const r of this.rings) (r.r += r.v * dt), (r.a -= dt * 0.75);
     this.rings = this.rings.filter((r) => r.a > 0);
     this.aim(real);
+  }
+  /** All who have come leave together, to the right: first the god, then the temple's own, and everybody after them. */
+  async depart() {
+    const { people } = this, [a, b] = people.round, away = a + 26, { post } = people, { x, z } = people.prince;
+    for (const c of this.comers) (c.from = [away - c.home[0] * 0.4, 1.5]), (c.pace = 2.8), (c.at = 2);
+    this.comers.push(...procession(people.round));
+    people.trail(away);
+    this.party = 0;
+    post.free = true;
+    await this.tween(6, (k) => ((post.x = x + (away - x) * k * k), (post.z = z + (-b - 0.4 - z) * Math.min(1, k * 5))), ease.line);
+  }
+  /** Lets the fair grow and shrink with the number of those who dance. */
+  private swell(dt: number) {
+    if (this.cups) return;
+    const { comers, people, sparks: sp } = this, news = flock(comers, this.party, people.beat, dt);
+    this.quiet += dt;
+    if (news && this.quiet > 0.35) (this.quiet = 0), this.arrives(news.kind);
+    for (const { k, here, glow, home: [x, , z], yaw, prop, from } of comers) {
+      if (!k) continue;
+      if (glow) people.shine(this.glow, x + Math.sin(yaw) * 1.3, z + Math.cos(yaw) * 1.3, glow, 1.5 * k);
+      if (here && k < 1 && Math.random() < dt * 14) dust(sp, x + from[0] * (1 - k) ** 3, z + from[1] * (1 - k) ** 3, 0.3);
+      if (prop.mesh === "joss" && k === 1 && Math.random() < dt * 9) sp.add({ look: "wisp", p: [x + Math.random() * 0.4 - 0.2, 1, z + 0.6], v: [Math.random() * 0.6 - 0.3, 1.5 + Math.random(), 0.2], w: 0.07, h: 0.07, life: 1.4, c: [2.4, 0.9, 0.2], a: 0.9 });
+      if (prop.mesh === "cartSausage" && k === 1 && Math.random() < dt * 4) smoke(sp, x, 1.4, z, [0.7, 0.66, 0.6], 0.3);
+    }
   }
   /** The lamps' light, a little uneasy, and out when the power is. */
   private kindle() {
@@ -316,9 +369,11 @@ export class Stage {
   /** Lamps, lasers and fire: the more people dance, the more of them, and always in time. */
   private dazzle(struck: boolean, dt: number) {
     const { people, sparks: sp, party, glory } = this, [w, d] = people.round, t = people.beat, wild = Math.min(1, party + glory * 0.06), hush = 1 - this.hush, b = people.prince;
-    if (people.post.seen) for (const x of [b, people.double]) if (x) {
-      flame(sp, x.x, x.y, x.z, Math.random() < dt * 50 ? 1 : 0, -1.2);
-      sp.hold("soft", [x.x, x.y + 0.2, x.z], 1.5, 1.2, [1.6, 0.7, 0.16], 0.16);
+    if (people.post.seen) for (const x of [b, people.double, people.mate]) if (x) {
+      const wake = WAKE[people.god];
+      if (!wake) flame(sp, x.x, x.y, x.z, Math.random() < dt * 50 ? 1 : 0, -1.2);
+      else if (Math.random() < dt * 26) sp.add({ look: "wisp", p: [x.x + Math.random() * 1.2 - 0.6, Math.max(0.05, x.y - 0.3 + Math.random() * 0.3), x.z + Math.random() * 0.8 - 0.4], v: [Math.random() * 0.5 - 0.25, 0.25 - Math.random() * 0.7, 0.1], w: 0.09, h: 0.09, life: 0.9 + Math.random() * 0.6, c: wake, a: 0.8 });
+      sp.hold("soft", [x.x, x.y + 0.2, x.z], 1.5, 1.2, wake ?? [1.6, 0.7, 0.16], wake ? 0.09 : 0.16);
     }
     if (this.air === "dark" || party < 0.1) return;
     const lamps = Math.floor(2 + 7 * wild), still = this.calm ? 0.25 : 1;
@@ -385,9 +440,11 @@ export class Stage {
     const tall = innerHeight > innerWidth;
     switch (this.view) {
       // Behind the last of them there has to be room for the Prince as well.
-      case "play": return this.fit(tall ? 0.95 : PITCH.play, [...rim(16, 1, 0), ...rim(16, 0.96, 1.2), [-1.5, 2.7, -b * 0.92], [1.5, 2.7, -b * 0.92]], 1.02);
+      case "play": return this.fit(tall ? 0.95 : PITCH.play, [...rim(16, 1, 0), ...rim(16, 0.96, 1.2), [-1.5, 2.7, -b * 0.92], [1.5, 2.7, -b * 0.92],
+        // The more there is going on behind them, the more of it comes into the picture.
+        ...(tall ? [] : [[0, 1.2, -b - 4.6 * Math.max(0, Math.min(0.9, this.party) - 0.25)] as P3])], 1.02);
       case "title": return this.fit(tall ? 0.34 : PITCH.title, [[-a * (tall ? 0.8 : 1), 0, b * 0.7], [a * (tall ? 0.8 : 1), 0, b * 0.7], [-6, 10.6, -b - 10], [6, 10.6, -b - 10], [0, 0, b + 0.5]], 1);
-      case "feast": return this.fit(tall ? 0.42 : PITCH.feast, [...rim(12, tall ? 0.9 : 0.94, 0), [-3, 7.2, -b - 10], [3, 7.2, -b - 10]], 1, { top: tall ? this.insets.top : 0, right: 0, bottom: innerHeight * 0.05, left: 0 });
+      case "feast": return this.fit(tall ? 0.42 : PITCH.feast, [...rim(12, tall ? 0.9 : 0.94, 0), [-3, 8, -b - 10], [3, 8, -b - 10]], 1, { top: tall ? this.insets.top : 0, right: 0, bottom: innerHeight * 0.05, left: 0 });
       case "table": return this.fit(tall ? 0.62 : PITCH.table, [[-2.4, 0.7, this.altar], [2.4, 0.7, this.altar], [0, 0.3, this.altar + 2.6], [0, 3.6, this.altar - 1]], 1.02);
     }
   }
@@ -427,7 +484,11 @@ export class Stage {
   }
   private compose(): Frame {
     const { people, time } = this, draws: Draw[] = [], light = lightAt(this.hour, this.air, this.set, Math.min(1, this.party)), lit = this.lamps * (1 - 0.7 * this.hush) * (this.air === "dark" ? 1 - 0.97 * this.set : 1), still = 1 - 0.8 * Math.max(this.hush, 0.8 * Math.min(1, this.party * 1.25));
+    const tone = this.solo ? undefined : SHRINES[this.shrine].tone, tint = (c: P3, by?: P3): P3 => (by ? [c[0] * by[0], c[1] * by[1], c[2] * by[2]] : c);
     for (const f of ["key", "up", "fill"] as const) light[f] = light[f].map((v) => v * still) as P3;
+    light.key = tint(light.key, tone?.key);
+    light.zenith = tint(light.zenith, tone?.zenith);
+    light.horizon = tint(light.horizon, tone?.horizon);
     this.pulses.fill(0);
     this.rings.forEach((r, i) => {
       this.pulses.set([r.x, r.z, r.r, r.a], i * 4);
@@ -435,15 +496,23 @@ export class Stage {
     });
     const base = {
       light, sun: MOON, moon: MOON, spin: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]), key: KEY, up: [0, 1, 0] as P3, draws, glow: this.glow, hit: this.hit, fade: this.fade, chill: this.chill, bins: people.bins,
-      floor: { pulses: this.pulses, tones: this.tones, oval: people.round, wet: this.air === "rain" ? this.set : 0, party: Math.max(0, this.party - 0.45) },
+      floor: { pulses: this.pulses, tones: this.tones, oval: people.round, wet: this.air === "rain" ? this.set : 0, party: Math.max(0, this.party - 0.45), stone: tone?.stone ?? [1, 1, 1], ring: tone?.ring ?? [1, 1, 1] },
+      sea: tone?.sea ?? 0,
     };
     if (this.solo) return { ...base, draws: this.still, light: { ...light, stars: 0, moon: 0, horizon: [0.12, 0.06, 0.2], zenith: [0.12, 0.06, 0.2], nadir: [0.12, 0.06, 0.2], key: [4.6, 4, 3.7] }, marks: people.marks, markCount: 0, sprites: this.sparks.data, spriteCount: 0, shocks: [], motion: "cut", solo: true };
     if (this.cups) this.table(draws);
-    for (const p of this.props) draws.push({ mesh: p.mesh, model: p.model, parts: p.move?.(time), lit: lit * (p.dim ?? 1) });
+    for (const p of this.props) draws.push({ mesh: p.mesh, model: p.model, parts: p.move?.(time), lit: lit * (p.dim ?? 1) * (1 + 0.5 * Math.min(1, this.party)) });
     if (!this.cups) {
+      for (const { prop: p, k } of this.comers) if (k) draws.push({ mesh: p.mesh, model: p.model, parts: p.move?.(time), lit: 1 });
       for (const b of people.list) if (b.who === "boss") draws.push({ mesh: "crate", model: trs([b.x, 0, b.z], [0, 0.3, 0]), lit: 1 });
-      // A wheel of fire under each of the Prince's feet.
-      if (people.post.seen) for (const b of [people.prince, people.double]) if (b) for (const s of [-1, 1]) draws.push({ mesh: "wheel", model: trs([b.x + s * 0.19 * b.size * Math.cos(b.yaw), b.y - 0.04, b.z - s * 0.19 * b.size * Math.sin(b.yaw)], [0.12, time * 15 * s, 0], 0.52 * b.size), lit: 1.4 });
+      // Under the Prince's feet there is a wheel of fire each. Whatever carries the others grows small when they come down, so that it does not sink into the ground.
+      const ride = `ride ${people.god}`;
+      if (people.post.seen) for (const b of [people.prince, people.double, people.mate]) if (b) {
+        if (MODELS[ride]) {
+          const k = Math.min(1, Math.max(0, b.y) / (0.62 * b.size));
+          if (k > 0.12) draws.push({ mesh: ride, model: trs([b.x, b.y, b.z], [0, b.yaw, 0.05 * Math.sin(time * 2.3)], b.size * k), lit: 1.2 });
+        } else for (const s of [-1, 1]) draws.push({ mesh: "wheel", model: trs([b.x + s * 0.19 * b.size * Math.cos(b.yaw), b.y - 0.04, b.z - s * 0.19 * b.size * Math.sin(b.yaw)], [0.12, time * 15 * s, 0], 0.52 * b.size), lit: 1.4 });
+      }
     }
     for (const f of this.lent) draws.push(...f());
     // Same meshes side by side save the renderer from switching.
@@ -470,26 +539,51 @@ export class Stage {
   private studio: (() => void)[] = [];
   /** What stands before the painter instead of a person. */
   private still: Draw[] = [];
-  /** Somebody, or the emblem of an act, in front of the night. */
-  /** `look` is which of the people of that kind, as often round as is asked for. */
-  portrait(of: Who | MoveId, look = 0): Promise<HTMLCanvasElement> {
-    const looks = of in EMBLEMS ? 1 : of === "pair" ? LOOKS.pair.length / 2 : LOOKS[of as Who].length, key = `${of} ${look % looks}`, kept = this.portraits.get(key) ?? this.paint(of, look % looks);
+  /** Somebody, a god, or the emblem of an act, in front of the night. `look` is which of the people of that kind, as often round as is asked for. */
+  portrait(of: Who | MoveId | `god ${GodId}`, look = 0): Promise<HTMLCanvasElement> {
+    const god = of.startsWith("god ") ? (of.slice(4) as GodId) : of in EMBLEMS ? this.people.god : null;
+    if (god) {
+      const key = `${of} ${god}`, kept = this.portraits.get(key) ?? (of in EMBLEMS ? this.emblem(of as MoveId, god) : this.idol(god));
+      this.portraits.set(key, kept);
+      return kept;
+    }
+    const looks = of === "pair" ? LOOKS.pair.length / 2 : LOOKS[of as Who].length, key = `${of} ${look % looks}`, kept = this.portraits.get(key) ?? this.paint(of as Who, look % looks);
     this.portraits.set(key, kept);
     return kept;
   }
-  private async paint(of: Who | MoveId, look: number) {
-    const emblem = of in EMBLEMS ? EMBLEMS[of as MoveId] : null, both = of === "pair" ? [look * 2, look * 2 + 1] : [look];
-    await Promise.all(emblem ? [this.g.load(emblem.mesh ?? "prince")] : both.map((i) => this.g.load(LOOKS[of as Who][i]!)));
+  private async paint(of: Who, look: number) {
+    const both = of === "pair" ? [look * 2, look * 2 + 1] : [look];
+    await Promise.all(both.map((i) => this.g.load(LOOKS[of][i]!)));
+    return this.pose(() => {
+      both.forEach((i, side) => this.people.sit(of, null, both.length > 1 ? side * 0.72 - 0.36 : 0, 0, both.length > 1 ? 0.2 - side * 0.4 : 0.32, i));
+      return of === "pair" ? [1.62, 0.75] : of === "boss" ? [1.7, 0.84] : [1.24, 0.6];
+    });
+  }
+  /** What an act looks like, with whoever dances ahead. */
+  private async emblem(of: MoveId, god: GodId) {
+    const { mesh, model, prince, tall, mid } = EMBLEMS[of];
+    await Promise.all([...(mesh ? [mesh] : []), ...(prince ? [dollOf(god)] : [])].map((name) => this.g.load(name)));
+    return this.pose(() => {
+      for (const p of prince ?? []) this.people.sit("prince", p.dance, p.x, p.y, p.yaw, LOOKS.prince.indexOf(dollOf(god)));
+      this.still = (model ?? []).map((m) => ({ mesh: mesh!, model: trs(m.at, m.turn, m.size), lit: 1 }));
+      return [tall, mid];
+    });
+  }
+  /** One of the gods, together with whoever is never seen without them. */
+  private async idol(god: GodId) {
+    const both = [dollOf(god), dollOf(god, true)].filter((name) => MODELS[name]);
+    await Promise.all(both.map((name) => this.g.load(name)));
+    return this.pose(() => {
+      both.forEach((name, i) => this.people.sit("prince", null, both.length > 1 ? i * 0.84 - 0.42 : 0, 0, both.length > 1 ? 0.22 - i * 0.44 : 0.3, LOOKS.prince.indexOf(name)));
+      return both.length > 1 ? [1.86, 0.84] : [1.56, 0.7];
+    });
+  }
+  /** Waits until the painter is free. `f` puts everybody in their place and tells how much is to be seen, and around which height. */
+  private pose(f: () => [number, number]) {
     const { promise, resolve } = Promise.withResolvers<HTMLCanvasElement>();
     this.studio.push(() => {
       this.people.clear();
-      if (!emblem) {
-        both.forEach((i, side) => this.people.sit(of as Who, null, both.length > 1 ? side * 0.72 - 0.36 : 0, 0, both.length > 1 ? 0.2 - side * 0.4 : 0.32, i));
-        return resolve(of === "pair" ? this.sitting(1.62, 0.75) : of === "boss" ? this.sitting(1.7, 0.84) : of === "prince" ? this.sitting(1.5, 0.66) : this.sitting(1.24, 0.6));
-      }
-      for (const p of emblem.prince ?? []) this.people.sit("prince", p.dance, p.x, p.y, p.yaw);
-      this.still = (emblem.model ?? []).map((m) => ({ mesh: emblem.mesh!, model: trs(m.at, m.turn, m.size), lit: 1 }));
-      resolve(this.sitting(emblem.tall, emblem.mid));
+      resolve(this.sitting(...f()));
     });
     return promise;
   }
@@ -525,10 +619,11 @@ export class Stage {
   }
   /** Everything this scene is made of and somebody of every kind, for the loading screen. */
   get needs(): string[] {
-    return [...new Set([...this.people.faces, ...Object.values(LOOKS).map((looks) => looks[0]!), ...ITEMS, ...this.props.map((p) => p.mesh), ...LENT, "crate", "cup", "tray"])];
+    return [...new Set([...this.people.faces.filter((name) => !name.startsWith("guest") && !name.startsWith("player")), ...Object.values(LOOKS).map((looks) => looks[0]!), ...ITEMS, ...this.props.map((p) => p.mesh), ...LENT, ...(MODELS[`ride ${this.people.god}`] ? [`ride ${this.people.god}`] : []), "crate", "cup", "tray"])];
   }
   /** Fetches everybody else while the title is being looked at. */
   invite() {
-    for (const name of CAST) void this.g.load(name);
+    // Of the gods only those who are here: the others come when they are asked for.
+    for (const name of [...CAST.filter((who) => !who.startsWith("prince ")), ...new Set(this.comers.map((c) => c.prop.mesh))]) void this.g.load(name);
   }
 }

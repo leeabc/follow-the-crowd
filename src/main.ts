@@ -1,13 +1,13 @@
-import { grid, pauseAudio, playMood, prepareAudio, setCrowd, setVolumes, sfx, unlockAudio } from "./audio.ts";
-import { ASK_EVERY, ASK_FROM, CUPS, FLOPS, GLORY, gloryOf, KIND_IDS, KINDS, LAST_NIGHT, LAWS, MAX_RANK, MOVE_IDS, MOVES, RUNGS, SECRETS } from "./content.ts";
-import type { Kind, SecretId } from "./content.ts";
+import { grid, pauseAudio, playMood, prepareAudio, setCrowd, setShrine, setVolumes, sfx, unlockAudio } from "./audio.ts";
+import { ASK_EVERY, ASK_FROM, CUPS, FLOPS, GLORY, gloryOf, GODS, KIND_IDS, KINDS, LAST_NIGHT, LAWS, MAX_RANK, MOVE_IDS, MOVES, ROUTE, RUNGS, SECRETS } from "./content.ts";
+import type { GodId, Kind, SecretId } from "./content.ts";
 import { Director } from "./director.ts";
 import { open as openGpu } from "@leeabc/engine";
 import { GLSL } from "./gfx/glsl.ts";
-import { almost, cells, feverAt, glimpse, newGame, parOf, square, step, turnout } from "./rules.ts";
+import { almost, balks, cells, feverAt, glimpse, newGame, parOf, shrineOf, square, step, turnout } from "./rules.ts";
 import type { Action, Event, Stake, State } from "./rules.ts";
 import { firstTime, persist, save, today } from "./save.ts";
-import { $, fmt, Hud } from "./view/hud.ts";
+import { $, fmt, Hud, nightName } from "./view/hud.ts";
 import { diagram, ICON, ring } from "./view/icons.ts";
 import { about } from "./view/people.ts";
 import { Stage } from "./view/stage.ts";
@@ -114,8 +114,8 @@ function learn(id: SecretId) {
 }
 const reveal = (events: Event[]) => events.forEach((e) => e.t === "secret" && learn(e.id));
 function remember() {
-  save.run = run && run.phase !== "over" ? run : null;
-  save.runDaily = daily;
+  if (run?.tour) (save.tour = run), (save.stops = Math.max(save.stops, run.tour.stop));
+  else (save.run = run && run.phase !== "over" ? run : null), (save.runDaily = daily);
   persist();
 }
 
@@ -161,7 +161,7 @@ function aim(seat: number | null, tapped = false) {
     return hud.note(null);
   }
   point(null);
-  const p = s.crowd[seat]!, k = about(p.kind, p.boss), at = people.list[seat]!, seen = glimpse(s, push ? { t: "push", seat } : { t: "play", hand: held, seat }), { need, have } = cells(s, seat), shut = p.kind === "rebel" && have > 2 && !people.boil;
+  const p = s.crowd[seat]!, k = about(p.kind, p.boss), at = people.list[seat]!, seen = glimpse(s, push ? { t: "push", seat } : { t: "play", hand: held, seat }), { need, have } = cells(s, seat), shut = balks(s, seat, have);
   people.hint = { seat, beats: seen?.beats ?? [], warmed: seen?.warmed ?? [], ok: !!seen };
   people.post.x = at.hx;
   people.post.z = at.hz;
@@ -206,6 +206,7 @@ async function act(a: Action) {
     case "push": return stalled(s);
     case "ask": return ask(s);
     case "choose": return choose(s);
+    case "travel": return arrive(s);
     default: return finish(s);
   }
 }
@@ -218,10 +219,11 @@ function choose(s: State) {
   hud.flops(s.flops);
   enter("choose");
   playMood("choose", s.night);
-  const left = FLOPS - s.flops, tier = gloryOf(s.heat, parOf(s));
+  const left = FLOPS - s.flops, tier = gloryOf(s.heat, parOf(s)), n = s.picks > 1 ? ` ${s.picks} ` : "一", gift = s.tour?.leg === -1;
+  const word = gift ? `${GODS[shrineOf(s)].temple}的見面禮，選${n}樣。風潮只留在一間廟，到了下一間再重新開始。` : s.passed ? `選${n}樣，帶進${nightName(s, 1)}。` : s.tour ? `沒關係，明晚再跳一次，人會好帶一點。選${n}樣。` : `再冷場 ${left} 次，就沒有人要來了。選${n}樣，帶進${nightName(s, 1)}。`;
   open("choose", `
-    <h2 class="${s.passed ? "" : "bad"}">${!s.passed ? "冷場了" : tier ? GLORY[tier - 1]!.name : "散場了"}</h2>
-    <p class="sub">${s.passed ? "" : `再冷場 ${left} 次，就沒有人要來了。`}選${s.picks > 1 ? ` ${s.picks} ` : "一"}樣，帶進第 ${s.night + 1} 晚。</p>
+    <h2 class="${s.passed ? "" : "bad"}">${gift ? "歡迎光臨" : !s.passed ? "冷場了" : tier ? GLORY[tier - 1]!.name : "散場了"}</h2>
+    <p class="sub">${word}</p>
     <div class="choices">${s.offer.map((o, i) => (o.t === "law"
       ? `<button class="choice" data-do="take" data-i="${i}"><span class="seal" aria-hidden="true">${LAWS[o.id].name[0]}</span><small>風潮${s.laws[o.id] ? `　已有 ${s.laws[o.id]}` : ""}</small><b>${LAWS[o.id].name}</b><p>${LAWS[o.id].text}</p></button>`
       : `<button class="choice move" data-do="take" data-i="${i}"><span class="seal"><canvas width="240" height="240" data-who="${o.id}"></canvas>${diagram(o.id)}</span><small>新招式 ×2</small><b>${MOVES[o.id].name}</b><p>${MOVES[o.id].text}</p></button>`)).join("")}</div>`);
@@ -244,11 +246,14 @@ async function nightOf(s: State, fresh: boolean) {
   enter("busy");
   director.halt();
   stage.cups = null;
-  playMood("night", s.night);
   held = 0;
   hud.sync(s, null);
   frame();
-  await stage.tween(0.22, (k) => (stage.fade = 1 - k));
+  // The next temple is put up while it is dark.
+  await Promise.all([stage.tween(0.22, (k) => (stage.fade = 1 - k)), stage.fetch(shrineOf(s), s.god)]);
+  if (run !== s) return;
+  setShrine(shrineOf(s));
+  playMood("night", s.night);
   void stage.tween(0.5, (k) => (stage.fade = k));
   if (fresh) await director.open(s);
   else {
@@ -256,7 +261,9 @@ async function nightOf(s: State, fresh: boolean) {
     director.begin(s);
   }
   if (run !== s) return;
-  if (firstTime("how")) await card(`<h2>你是三太子</h2>${HOW}`, "開始跳");
+  if (!save.led.includes(s.god)) save.led.push(s.god);
+  if (save.led.length === ROUTE.length) learn("gods");
+  if (firstTime("how")) await card(`<h2>跟著${GODS[s.god].name}跳</h2>${HOW}`, "開始跳");
   // Whoever has never been seen before is introduced.
   for (const who of new Set<Kind | "boss">(s.crowd.map((p) => (p.boss ? "boss" : p.kind)))) if (who === "boss" ? firstTime("met-boss") : !save.met.includes(who)) {
     if (who !== "boss") save.met.push(who);
@@ -381,24 +388,32 @@ function onward() {
   choose(s);
 }
 
-function begin(date: string | null) {
+/** Sets out: on a run of twelve nights, on the one everybody plays today, or on a procession. */
+function begin(god: GodId, date: string | null, tour = false) {
   daily = date;
   found = [];
-  const seed = date ? [...`從眾${date}`].reduce((h, c) => Math.imul(h ^ c.codePointAt(0)!, 16777619), 2166136261) : (Math.random() * 2 ** 31) | 0;
-  run = newGame(seed, date ? 0 : save.rank);
+  const seed = date ? dayOf(date) : (Math.random() * 2 ** 31) | 0;
+  // Whoever has come far already need not begin among the easiest crowds.
+  run = newGame(seed, { god, tour, rank: date || tour ? 0 : save.rank, level: tour ? Math.max(1, Math.floor(save.bestNight / 2)) : 1 });
   remember();
   close();
   void nightOf(run, true);
 }
+const dayOf = (date: string) => [...`從眾${date}`].reduce((h, c) => Math.imul(h ^ c.codePointAt(0)!, 16777619), 2166136261);
+/** Every day it is another god's turn. */
+const godOf = (date: string) => ROUTE[(dayOf(date) >>> 0) % ROUTE.length]!;
 /** Takes up a run that was left. */
-function resume() {
-  const s = (run = save.run);
+function resume(s: State | null) {
   if (!s) return;
-  daily = save.runDaily;
+  run = s;
+  daily = s.tour ? null : save.runDaily;
   found = [];
   close();
   director.halt();
   if (s.phase === "play" || s.phase === "push") return void nightOf(s, false);
+  if (s.phase === "travel") return void arrive(s);
+  setShrine(shrineOf(s));
+  void stage.fetch(shrineOf(s), s.god);
   stage.view = "play";
   stage.show(s, false);
   hud.sync(s, null);
@@ -411,7 +426,33 @@ function resume() {
 // ---- title ----
 
 /** Nobody plays on the title, but whoever is touched there begins, and everybody follows. */
-let idle: State = newGame(5);
+let idle: State = newGame(5, { god: save.tour ? shrineOf(save.tour) : save.god });
+/** A square full of willing people before a temple, with a god in front of them all: to be looked at, and to be stirred up. */
+function vista(shrine: GodId, god: GodId) {
+  idle = newGame((Math.random() * 1e6) | 0, { god: shrine });
+  idle.god = god;
+  // Willing people only, so that every touch is a celebration.
+  idle.crowd.forEach((p, i) => p.mate < 0 && (p.kind = (["easy", "plain", "kid", "stiff", "star", "plain", "band", "easy", "elder", "press", "rebel", "kid"] as const)[i % 12]!));
+  stage.cups = null;
+  stage.view = "title";
+  stage.show(idle, false);
+  Object.assign(stage.people.post, { x: 0, z: stage.people.round[1] + 1.2, size: 1.75 });
+  stage.trouble = null;
+  stage.hour = 0.12;
+  stage.lamps = stage.fade = 1;
+  stage.chill = 0;
+  setCrowd(0, 0);
+  setShrine(shrine);
+}
+/** Goes to look at another temple. Whoever is in a hurry sees only the last of them. */
+let looks = 0;
+async function look(shrine: GodId, god: GodId) {
+  const me = ++looks;
+  await Promise.all([stage.fetch(shrine, god), stage.tween(0.16, (k) => (stage.fade = 1 - k))]);
+  if (me !== looks || phase !== "title") return;
+  vista(shrine, god);
+  void stage.tween(0.4, (k) => (stage.fade = k));
+}
 function title() {
   director.halt();
   run = null;
@@ -419,36 +460,83 @@ function title() {
   hud.say(null);
   hud.note(null);
   hud.settle();
+  hud.curtain(false);
   point(null);
-  idle = newGame((Math.random() * 1e6) | 0);
-  // Willing people only, so that every touch is a celebration.
-  idle.crowd.forEach((p, i) => p.mate < 0 && (p.kind = (["easy", "plain", "kid", "stiff", "star", "plain", "band", "easy", "elder", "press", "rebel", "kid"] as const)[i % 12]!));
-  stage.cups = null;
-  stage.view = "title";
-  stage.show(idle, false);
-  // You stand in front of them all.
-  Object.assign(stage.people.post, { x: 0, z: stage.people.round[1] + 1.2, size: 1.75 });
-  stage.trouble = null;
-  stage.hour = 0.12;
-  stage.lamps = stage.fade = 1;
-  stage.chill = 0;
-  setCrowd(0, 0);
+  const kept = save.tour;
+  if (kept) vista(shrineOf(kept), kept.god);
+  else vista(save.god, save.god);
   enter("title");
   playMood("title");
   welcome();
 }
 function welcome() {
-  const kept = save.run, done = save.daily?.date === today() ? save.daily : null;
+  const done = save.daily?.date === today() ? save.daily : null, { tour, run: kept } = save;
   open("title", `
-    <div><h1 class="logo">從眾</h1><p class="pitch">你是電音三太子。<br>跳進人群，帶全場一起跳。</p></div>
+    <div><h1 class="logo">從眾</h1><p class="pitch">請一尊神，跳進人群，<br>帶全場一起跳。</p></div>
     <div><div class="menu">
-      ${kept ? `<button class="btn go big" data-do="resume">繼續第 ${kept.night} 晚</button><button class="btn" data-do="start">重新開始</button>` : `<button class="btn go big" data-do="start">開始</button>`}
-      ${save.open ? `<div class="rank"><button class="btn round" data-do="easier" aria-label="降低難度">−</button><span>難度 <b>${save.rank}</b><small>${save.rank ? "人更難帶，也更慢沸騰" : "原本的樣子"}</small></span><button class="btn round" data-do="harder" aria-label="提高難度">＋</button></div>` : ""}
-      <button class="btn" data-do="daily">今日挑戰${done ? `<small>最好：${done.won ? "撐過十二晚" : `第 ${done.night} 晚`}</small>` : ""}</button>
+      <button class="btn go big" data-do="tour"><span>${tour ? "繼續遶境" : "遶境"}<small>${tour ? `第 ${tour.tour!.stop + 1} 站　${GODS[shrineOf(tour)].temple}` : "一間廟接一間廟，沒有終點"}</small></span></button>
+      <button class="btn" data-do="twelve"><span>${kept ? "繼續十二晚" : "十二晚"}<small>${kept ? `第 ${kept.night} 晚　${GODS[shrineOf(kept)].temple}` : "一晚比一晚難，你能撐到第幾晚？"}</small></span></button>
+      <button class="btn" data-do="daily"><span>今日挑戰<small>${done ? `最好：${done.won ? "撐過十二晚" : `第 ${done.night} 晚`}` : `今天是${GODS[godOf(today())].name}`}</small></span></button>
       <div class="two"><button class="btn" data-do="folk">${ICON.book}圖鑑</button><button class="btn" data-do="settings">${ICON.gear}設定</button></div>
     </div>
-    <p class="best">${save.bestNight ? `最遠到過 <b>第 ${save.bestNight} 晚</b>` : "點一下廣場上的人試試看。"}</p></div>`);
+    <p class="best">${[save.stops ? `遶境走過 <b>${save.stops}</b> 間廟` : "", tour?.tally.swayed ? `帶動 <b>${fmt(tour.tally.swayed)}</b> 人次` : "", save.bestNight ? `十二晚最遠 <b>第 ${save.bestNight} 晚</b>` : ""].filter(Boolean).join("　") || "點一下廣場上的人試試看。"}</p></div>`);
   frame();
+}
+
+// ---- gods ----
+
+/** Who is to dance ahead, and what for: a procession, a run of twelve nights, or the next temple of the procession that is under way. */
+let chosen: GodId = save.god, bound: "tour" | "twelve" | "visit" = "tour";
+function gods(why: typeof bound, god: GodId = save.god) {
+  bound = why;
+  chosen = god;
+  idols();
+  if (why !== "visit" && (stage.shrine !== god || stage.people.god !== god)) void look(god, god);
+}
+function idols() {
+  const g = GODS[chosen], next = run?.tour ? GODS[ROUTE[(ROUTE.indexOf(run.home) + run.tour.stop + 1) % ROUTE.length]!] : null;
+  open("title", `
+    <div><h2 class="where">${next ? `${next.temple}到了` : "請哪一尊神？"}</h2><p class="pitch">${next ? `${next.folk}。這一站請誰帶頭？` : `${g.temple}：${g.folk}`}</p></div>
+    <div><div class="menu gods">
+      <div class="idols">${ROUTE.map((id) => `<button class="idol" data-do="god" data-id="${id}" aria-pressed="${id === chosen}" style="--c:${GODS[id].c}"><canvas width="240" height="240" data-who="god ${id}"></canvas><b>${GODS[id].name}</b></button>`).join("")}</div>
+      <p class="gift"><b>${g.name}</b><span>${g.who}</span>${g.gift}</p>
+      ${bound === "twelve" && save.open ? `<div class="rank"><button class="btn round" data-do="easier" aria-label="降低難度">−</button><span>難度 <b>${save.rank}</b><small>${save.rank ? "人更難帶，也更慢沸騰" : "原本的樣子"}</small></span><button class="btn round" data-do="harder" aria-label="提高難度">＋</button></div>` : ""}
+      <div class="off">${next ? "" : `<button class="btn" data-do="title">返回</button>`}<button class="btn go big" data-do="go">${next ? "進廟" : "出發"}</button></div>
+    </div></div>`);
+  frame();
+}
+function god(id: GodId) {
+  if (id === chosen) return;
+  chosen = id;
+  sfx.bless();
+  idols();
+  if (bound !== "visit") return void look(id, id);
+  void stage.fetch(stage.shrine, id).then(() => chosen === id && phase === "title" && stage.lead(id));
+}
+function setOut() {
+  save.god = chosen;
+  if (bound !== "visit") return begin(chosen, null, bound === "tour");
+  const s = run;
+  if (!s) return;
+  step(s, { t: "visit", god: chosen });
+  if (s.tour!.stop >= ROUTE.length) learn("round");
+  remember();
+  stage.view = "play";
+  stage.people.disperse();
+  choose(s);
+}
+/** The procession has come to the next temple: the people there are waiting, and somebody has to dance ahead of them. */
+async function arrive(s: State) {
+  const next = ROUTE[(ROUTE.indexOf(s.home) + s.tour!.stop + 1) % ROUTE.length]!;
+  hud.say(null);
+  enter("title");
+  screen.classList.remove("on");
+  await look(next, next);
+  if (run !== s || phase !== "title") return;
+  playMood("title");
+  sfx.goal();
+  for (let i = 0; i < 5; i++) void stage.wait(i * 0.2).then(() => (sfx.firework(), stage.rocket([1.6, 0.8 + i * 0.3, 0.6 + i * 0.4], 1)));
+  gods("visit", next);
 }
 /** One touch on the title is the whole idea of the game. */
 let stirring = false;
@@ -481,19 +569,25 @@ async function stir(px: number, py: number) {
 
 // ---- collection and settings ----
 
+const tabs = (on: "folk" | "deities" | "secrets") => `<div class="tabs">${([["folk", "人物"], ["deities", "神明"], ["secrets", `祕密 ${save.secrets.length}／${Object.keys(SECRETS).length}`]] as const).map(([id, name]) => `<button class="btn"${id === on ? ` aria-selected="true"` : ` data-do="${id}"`}>${name}</button>`).join("")}</div>`;
+function deities() {
+  open("sheet", `<div class="sheet"><button class="btn round x" data-do="back" aria-label="關閉">${ICON.close}</button>${tabs("deities")}
+    <p>每尊神有自己的廟，也有自己的本事。</p>
+    <ul class="folk">${ROUTE.map((id) => `<li><canvas width="240" height="240" data-who="god ${id}"></canvas><div><b>${GODS[id].name}<i>${GODS[id].temple}</i></b>${GODS[id].gift}<br>${GODS[id].folk}</div></li>`).join("")}</ul></div>`);
+}
 function folk() {
   const here = run ? new Map<string, number>() : null;
   run?.crowd.forEach((p) => here!.set(p.boss ? "boss" : p.kind, (here!.get(p.boss ? "boss" : p.kind) ?? 0) + 1));
   const known = (id: Kind | "boss") => (id === "boss" ? save.tips.includes("met-boss") : save.met.includes(id)), list = ([...KIND_IDS, "boss"] as const).filter((id) => !here || here.has(id));
   open("sheet", `<div class="sheet"><button class="btn round x" data-do="back" aria-label="關閉">${ICON.close}</button>
-    ${run ? `<h2>今晚有誰</h2>` : `<div class="tabs"><button class="btn" aria-selected="true">人物</button><button class="btn" data-do="secrets">祕密 ${save.secrets.length}／${Object.keys(SECRETS).length}</button></div>`}
+    ${run ? `<h2>今晚有誰</h2>` : `${tabs("folk")}`}
     <p>腳下有幾格，就要等幾個人跳。</p>
     <ul class="folk">${list.map((id) => (known(id) || here
       ? `<li><canvas width="240" height="240" data-who="${id}"${save.calm ? "" : " data-many"}></canvas><div><b>${about(id === "boss" ? "plain" : id, id === "boss").name}${here ? `<i>${here.get(id)} 人</i>` : ""}</b>${about(id === "boss" ? "plain" : id, id === "boss").rule}</div>${id === "guard" ? "" : ring(id === "boss" ? 4 : KINDS[id].needs, 0, id === "boss" ? "#8a6bff" : KINDS[id].c)}</li>`
       : `<li class="no"><span></span><div><b>？</b>還沒遇過</div></li>`)).join("")}</ul></div>`);
 }
 function secrets() {
-  open("sheet", `<div class="sheet"><button class="btn round x" data-do="back" aria-label="關閉">${ICON.close}</button><div class="tabs"><button class="btn" data-do="folk">人物</button><button class="btn" aria-selected="true">祕密 ${save.secrets.length}／${Object.keys(SECRETS).length}</button></div>
+  open("sheet", `<div class="sheet"><button class="btn round x" data-do="back" aria-label="關閉">${ICON.close}</button>${tabs("secrets")}
     <ul class="secrets">${(Object.keys(SECRETS) as SecretId[]).map((id) => (save.secrets.includes(id) ? `<li class="got"><b>${SECRETS[id].name}</b>${SECRETS[id].done}</li>` : `<li><b>？</b>${SECRETS[id].hint}</li>`)).join("")}</ul></div>`);
 }
 const SWITCHES = { sfx: "音效", music: "音樂", fast: "動作快一點", calm: "減少晃動" } as const;
@@ -501,24 +595,27 @@ function settings() {
   open("sheet", `<div class="sheet"><button class="btn round x" data-do="back" aria-label="關閉">${ICON.close}</button><h2>設定</h2>
     <div>${(Object.keys(SWITCHES) as (keyof typeof SWITCHES)[]).map((id) => `<button class="toggle" data-do="switch" data-id="${id}" aria-pressed="${save[id]}">${SWITCHES[id]}</button>`).join("")}</div>
     ${HOW}
-    <ul class="more"><li>連鎖整晚累積，不會歸零。快斷時可以推人一把，讓它接下去。</li><li>人氣 × 連鎖 = 熱度。越熱，隔天能拿的越多。全場一起跳，熱度最高。</li><li>紫色的對手會搶人，招式打不動他。讓他身邊 4 個人跟你跳，他就投降。</li><li>跳的人不到八成就冷場，冷場三次就結束。</li></ul>
+    <ul class="more"><li>連鎖整晚累積，不會歸零。快斷時可以推人一把，讓它接下去。</li><li>人氣 × 連鎖 = 熱度。越熱，隔天能拿的越多。全場一起跳，熱度最高。</li><li>紫色的對手會搶人，招式打不動他。讓他身邊 4 個人跟你跳，他就投降。</li><li>跳的人不到八成就冷場。「十二晚」冷場三次就結束；「遶境」不會結束，冷場後的下一晚會好帶一點。</li><li>遶境時，一間廟跳四晚，第四晚是大醮。跳完就起駕，往下一間廟走，風潮重新開始。</li><li>越多人跳，路人、攤販和陣頭就來得越多。</li></ul>
     ${run ? `<div class="foot"><button class="btn" data-do="title">存檔，回標題</button><button class="btn" data-do="again">放棄，重新開始</button></div>` : ""}</div>`);
 }
 
 const DO: Record<string, (e: HTMLElement) => void> = {
-  start: () => begin(null),
-  again: () => begin(daily),
-  daily: () => begin(today()),
-  resume,
+  tour: () => (save.tour ? resume(save.tour) : gods("tour")),
+  twelve: () => (save.run ? resume(save.run) : gods("twelve")),
+  daily: () => begin(godOf(today()), today()),
+  god: (e) => god(e.dataset.id as GodId),
+  go: setOut,
+  again: () => (daily ? begin(godOf(daily), daily) : begin(run!.god, null, !!run!.tour)),
   read: () => read(),
   title,
   onward,
   folk,
+  deities,
   secrets,
   settings,
   back: () => (run ? close() : welcome()),
-  easier: () => ((save.rank = Math.max(0, save.rank - 1)), persist(), welcome()),
-  harder: () => ((save.rank = Math.min(save.open, save.rank + 1)), persist(), welcome()),
+  easier: () => ((save.rank = Math.max(0, save.rank - 1)), persist(), idols()),
+  harder: () => ((save.rank = Math.min(save.open, save.rank + 1)), persist(), idols()),
   take: (e) => void take(Number(e.dataset.i)),
   stake: (e) => void plead({ t: "stake", i: Number(e.dataset.i) }),
   pass: () => void plead({ t: "stake", i: null }),
@@ -631,8 +728,7 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("resize", () => {
   stage.resize();
   frame();
-  const s = run ?? idle;
-  stage.turn(s);
+  stage.turn(run && phase !== "title" ? run : idle);
 });
 window.addEventListener("contextmenu", (e) => e.preventDefault());
 document.addEventListener("visibilitychange", () => pauseAudio(document.hidden));
@@ -642,9 +738,11 @@ for (const t of ["pointerdown", "pointerup", "keydown"] as const) window.addEven
 
 stage.onFrame = (dt) => hud.place(dt);
 stage.clock = grid;
+stage.arrives = sfx.arrive;
 applySettings();
 stage.resize();
 stage.show(idle, false);
+if (save.tour) stage.lead(save.tour.god);
 {
   const bar = $("#load i"), all = stage.needs;
   let built = 0;

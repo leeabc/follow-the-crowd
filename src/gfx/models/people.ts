@@ -7,16 +7,17 @@ import { GROWN } from "./folk/grown.ts";
 import { LOUD } from "./folk/loud.ts";
 import { TRADE } from "./folk/trade.ts";
 import { YOUNG } from "./folk/young.ts";
-import { prince } from "./prince.ts";
+import { TROUPE } from "./folk/troupe.ts";
+import { GODS_AS_DOLLS } from "./shrines/index.ts";
 
 /** Kinds of the rules first, in no order that matters, then the rival and the player, and those who are only there. */
-export const WHO = ["kid", "easy", "plain", "stiff", "elder", "rebel", "star", "pair", "band", "press", "guard", "boss", "prince", "vendor", "guest", "cat", "dog"] as const;
+export const WHO = ["kid", "easy", "plain", "stiff", "elder", "rebel", "star", "pair", "band", "press", "guard", "boss", "prince", "vendor", "guest", "player", "cat", "dog"] as const;
 export type Who = (typeof WHO)[number];
 /** Things held up in one hand. They are drawn like people of which nothing else can be seen. */
 export const ITEMS = ["stick", "stickR", "umbrella"] as const;
 export type Item = (typeof ITEMS)[number];
 
-const FOLK: Record<string, Doll> = { ...YOUNG, ...GROWN, ...LOUD, ...DEAR, ...TRADE, prince, ...BEASTS };
+const FOLK: Record<string, Doll> = { ...YOUNG, ...GROWN, ...LOUD, ...DEAR, ...TRADE, ...TROUPE, ...GODS_AS_DOLLS, ...BEASTS };
 // Until everybody has been made anew somebody stands in for them.
 for (const who of WHO) FOLK[who] ??= model({ ...BASE, top: cloth("#888888"), bottom: cloth("#555555") }, (k) => (body(k), head(k, () => scalp(k))));
 /** The people there are of every kind, by the names of their models. */

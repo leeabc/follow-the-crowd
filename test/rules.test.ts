@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
-import { ASK_EVERY, ASK_FROM, CUPS, DEBUT, FLOPS, FULL, HAND, KINDS, LAST_NIGHT, LAW_IDS, LAWS, MOVE_IDS, PASS, PUSHES, RUNGS, SIZES, STARTERS, TURNS } from "../src/content.ts";
-import type { Kind, LawId } from "../src/content.ts";
-import { almost, canPlay, cells, circle, clone, crewOf, feverAt, glimpse, newGame, parOf, reach, square, step, troubleOf, turnout, turnsOf } from "../src/rules.ts";
+import { ASK_EVERY, ASK_FROM, CUPS, DEBUT, FLOPS, FULL, GODS, HAND, KINDS, LAST_NIGHT, LAW_IDS, LAWS, LEGS, MOVE_IDS, PASS, PUSHES, ROUTE, RUNGS, SIZES, STAY, TURNS } from "../src/content.ts";
+import type { GodId, Kind, LawId } from "../src/content.ts";
+import { almost, canPlay, cells, circle, clone, crewOf, feverAt, glimpse, newGame, parOf, reach, revive, shrineOf, sightOf, square, step, troubleOf, turnout, turnsOf } from "../src/rules.ts";
 import type { Event, State } from "../src/rules.ts";
 
 /** Tonight's square with nobody special on it. */
 function plain(night = 1, kind: Kind = "plain"): State {
   const s = newGame(1);
-  s.night = night;
+  Object.assign(s, { night, level: night, size: SIZES[night - 1] });
   s.crowd = Array.from({ length: square(s).x.length }, () => ({ kind, act: 0, warm: 0, mate: -1, boss: false }));
   s.hand = ["stomp", "stomp", "stomp"];
   s.turns = TURNS;
@@ -325,7 +325,7 @@ test("the blocks fall as often as they say, a yes raises all heat for good, and 
 });
 
 test("a run never gets stuck, however many fashions it has", () => {
-  const s = evening(40, 11, { deck: [...STARTERS, ...MOVE_IDS], laws: Object.fromEntries(LAW_IDS.map((id) => [id, id === "charm" ? 5 : LAWS[id].max])) });
+  const s = evening(40, 11, { deck: [...GODS.nezha.deck, ...MOVE_IDS], laws: Object.fromEntries(LAW_IDS.map((id) => [id, id === "charm" ? 5 : LAWS[id].max])) });
   for (let k = 0; k < 6; k++) {
     whole(s, nearly(s));
     if (s.phase === "ask") step(s, { t: "stake", i: null });
@@ -334,6 +334,15 @@ test("a run never gets stuck, however many fashions it has", () => {
     for (let n = s.picks; n && s.phase === "choose"; n--) step(s, { t: "take", i: 0 });
     expect(s.phase).toBe("play");
     expect(s.hand.length).toBeGreaterThanOrEqual(HAND);
+  }
+});
+
+test("whoever has nearly every fashion there is still gets whole things to choose from", () => {
+  for (let seed = 1; seed < 40; seed++) {
+    const s = evening(30, seed, { god: "tudi", laws: Object.fromEntries(LAW_IDS.map((id) => [id, id === "charm" ? 5 : LAWS[id].max - (id === "echo" ? 1 : 0)])) });
+    whole(s, nearly(s));
+    if (s.phase === "ask") step(s, { t: "stake", i: null });
+    expect(Array.from(s.offer, (o) => o?.t)).not.toContain(undefined);
   }
 });
 
@@ -373,4 +382,111 @@ test("a fashion that asks for nothing else always helps", () => {
   play(kids, 3);
   kids.laws.kids = 1;
   expect(crewOf(kids)).toBeGreaterThan(kids.crowd.length * 1.9);
+});
+
+test("every god is good at something of their own", () => {
+  const as = (god: GodId, kind: Kind = "plain") => Object.assign(plain(6, kind), { god });
+  // 三太子 sets a square boiling sooner than anybody.
+  for (const god of ROUTE) if (god !== "nezha") expect(feverAt(as("nezha"))).toBeLessThan(feverAt(as(god)));
+  // 媽祖 sees further and may push once more, 七爺八爺 act once more and push once less.
+  expect(sightOf(as("mazu"))).toBe(sightOf(as("guan")) + 2);
+  const [usual, mazu, xie] = (["guan", "mazu", "xie"] as const).map((god) => newGame(3, { god }));
+  expect([mazu!.pushes - usual!.pushes, mazu!.turns - usual!.turns]).toEqual([1, 0]);
+  expect([xie!.pushes - usual!.pushes, xie!.turns - usual!.turns]).toEqual([-1, 1]);
+  // Rebels follow 關公 however many already do, and nobody else.
+  for (const god of ["guan", "yue"] as const) {
+    const s = as(god), seat = middle(s), [a, b, c, ...rest] = square(s).near[seat]!;
+    s.crowd[seat]!.kind = "rebel";
+    for (const i of rest) s.crowd[i]!.kind = "guard";
+    s.crowd[a!]!.act = s.crowd[b!]!.act = 1;
+    s.hand = ["lantern"];
+    whole(s, c!);
+    expect(s.crowd[seat]!.act, god).toBe(god === "guan" ? 1 : 0);
+  }
+  // 月老 pulls two more of the same kind along, wherever they are.
+  const seat = middle(as("yue")), more = reach(as("yue"), "stomp", seat).who;
+  expect(more.slice(0, 7)).toEqual(reach(as("guan"), "stomp", seat).who);
+  expect(more.length).toBe(9);
+  // For 土地公 old people move sooner, and there is one thing more to choose from.
+  expect(cells(as("tudi", "elder"), seat).need).toBe(cells(as("guan", "elder"), seat).need - 1);
+  const offered = (god: GodId) => {
+    const s = as(god);
+    Object.assign(s, { passed: true, heat: 0 });
+    step(s, { t: "rest" });
+    return s.offer.length;
+  };
+  expect(offered("tudi")).toBe(offered("guan") + 1);
+});
+
+test("a run passes from temple to temple, beginning at home, and each has people of its own", () => {
+  for (const home of ROUTE) {
+    const s = newGame(9, { god: home }), at = Array.from({ length: STAY * ROUTE.length + 1 }, (_, i) => shrineOf(s, i + 1));
+    expect(at[0]).toBe(home);
+    expect(new Set(at).size).toBe(ROUTE.length);
+    expect(at.at(-1)).toBe(home);
+    for (let i = 1; i < at.length; i++) expect(at[i] !== at[i - 1]).toBe(i % STAY === 0);
+    const [kind] = Object.keys(GODS[home].mix) as Kind[], count = (god: GodId) => Array.from({ length: 20 }, (_, i) => newGame(i, { god }).crowd.filter((p) => p.kind === kind).length).reduce((a, b) => a + b);
+    for (const other of ROUTE) if (!GODS[other].mix[kind!]) expect(count(home), `${home} and ${other}`).toBeGreaterThan(count(other));
+  }
+});
+
+test("a procession never ends: cold nights are tried again with an easier crowd, great ones lead on to a temple where everything begins anew", () => {
+  const s = newGame(21, { tour: true, god: "mazu" }), seen = new Set<GodId>();
+  let cold = 0;
+  for (let k = 0; k < 400; k++) {
+    seen.add(shrineOf(s));
+    const { stop, leg } = s.tour!, { level, night } = s;
+    if (s.phase === "travel") {
+      expect(leg).toBe(LEGS - 1);
+      step(s, { t: "visit", god: shrineOf(s) });
+      expect(s.tour).toEqual({ stop: stop + 1, leg: -1 });
+      expect([s.laws, s.picks, String(s.phase)]).toEqual([{}, 2, "choose"]);
+      expect(s.deck).toEqual([...GODS[s.god].deck]);
+    } else if (s.phase === "ask") step(s, { t: "stake", i: null });
+    else if (s.phase === "choose") {
+      const { passed } = s;
+      step(s, { t: "take", i: 0 });
+      if (s.phase === "choose") continue;
+      expect(s.night).toBe(night + 1);
+      expect(s.tour!.leg).toBe(passed ? leg + 1 : leg);
+      if (passed) expect(s.level).toBeGreaterThan(level);
+      else expect(s.level).toBe(Math.max(1, level - 2));
+    } else {
+      // Every third night nobody comes to dance.
+      const fail = night % 3 === 0;
+      s.turns = 1;
+      if (fail) {
+        s.crowd.forEach((p) => Object.assign(p, { act: 0, kind: "guard", boss: false }));
+        s.crowd[0]!.kind = "plain";
+        s.crowd[9]!.kind = "elder";
+        cold += all(whole(s, 0), "flop").length;
+      } else whole(s, nearly(s));
+      expect(["choose", "ask", "travel"]).toContain(s.phase);
+    }
+  }
+  expect(cold).toBeGreaterThan(20);
+  expect(s.flops).toBe(0);
+  expect(s.tour!.stop).toBeGreaterThan(ROUTE.length);
+  expect(seen.size).toBe(ROUTE.length);
+});
+
+test("the crowd of a procession grows from night to night at every temple", () => {
+  const s = newGame(4, { tour: true, level: 8 }), sizes: number[] = [];
+  while (s.phase !== "travel") {
+    if (s.phase === "choose") step(s, { t: "take", i: Math.max(0, s.offer.findIndex((o) => o.id !== "swarm")) });
+    else {
+      sizes.push(s.crowd.length);
+      s.turns = 1;
+      whole(s, nearly(s));
+    }
+  }
+  expect(sizes.length).toBe(LEGS);
+  for (let i = 1; i < sizes.length; i++) expect(sizes[i]!).toBeGreaterThan(sizes[i - 1]!);
+});
+
+test("a run saved before there were other gods can be played on", () => {
+  const now = evening(6, 3, { laws: { swarm: 1 } }), { god: _g, home: _h, level: _l, tour: _t, size: _s, ...old } = now, back = revive(JSON.parse(JSON.stringify(old)) as State);
+  expect(back).toEqual(now);
+  whole(back, anybody(back));
+  expect(back.played).toBe(1);
 });

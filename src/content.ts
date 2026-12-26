@@ -52,9 +52,40 @@ export const MOVES: Record<MoveId, MoveDef> = {
   thread: { name: "紅線", text: "帶 1 人，和最近 8 個同一種人" },
 };
 export const MOVE_IDS = Object.keys(MOVES) as MoveId[];
-export const STARTERS: MoveId[] = ["stomp", "stomp", "stomp", "crackers", "crackers", "rockets", "drum", "hops"];
 /** Acts that come with a whole troupe. */
 export const TROUPE: readonly MoveId[] = ["lion", "dragon", "palanquin"];
+
+/** Those who dance ahead of everybody, each at home in a temple of their own. */
+export type GodId = "nezha" | "mazu" | "guan" | "tudi" | "yue" | "xie";
+export interface GodDef {
+  name: string;
+  /** Who they are, in a line for people who have never heard of them; and what they are good at. */
+  who: string;
+  gift: string;
+  c: string;
+  /** The acts they set out with. The last one is their own. */
+  deck: readonly MoveId[];
+  temple: string;
+  /** Who lives around the temple: what is said about it, and shares of the crowd that come on top of the usual ones. */
+  folk: string;
+  mix: Partial<Record<Kind, number>>;
+}
+const BASICS = ["stomp", "stomp", "crackers", "crackers", "rockets", "drum", "hops"] as const;
+export const GODS: Record<GodId, GodDef> = {
+  nezha: { name: "三太子", who: "踩著風火輪的少年神", gift: "早 5 拍沸騰", c: "#ff5a3c", deck: [...BASICS, "wheel"], temple: "太子宮", folk: "這一帶小孩特別多", mix: { kid: 7 } },
+  mazu: { name: "媽祖", who: "守護海上的人", gift: "出招前多看 2 拍，每晚多推 1 次", c: "#36c6b4", deck: [...BASICS, "lantern"], temple: "天后宮", folk: "漁港的人最隨和", mix: { easy: 7 } },
+  guan: { name: "關公", who: "最講義氣的武神", gift: "反骨服他，對手少等 1 個就投降", c: "#3fae5a", deck: [...BASICS, "lion"], temple: "武聖宮", folk: "山城的街頭藝人多", mix: { band: 3 } },
+  tudi: { name: "土地公", who: "照顧每一塊田的老人家", gift: "每次多一樣可以選，老頑固少等 1 個", c: "#ffb52e", deck: [...BASICS, "drum"], temple: "福德宮", folk: "鄉下的老頑固多", mix: { elder: 5 } },
+  yue: { name: "月老", who: "替人牽紅線的老人家", gift: "每招多牽 2 個同一種人，多遠都行", c: "#ff6f9f", deck: [...BASICS, "thread"], temple: "月老宮", folk: "來求姻緣的情侶多", mix: { pair: 8 } },
+  xie: { name: "七爺八爺", who: "夜裡巡街的好兄弟", gift: "每晚多一招，但少推 1 次", c: "#8f9bff", deck: [...BASICS, "twin"], temple: "城隍廟", folk: "老街的反骨多", mix: { rebel: 4 } },
+};
+/** The way from temple to temple. After the last of them it begins anew. */
+export const ROUTE: readonly GodId[] = ["nezha", "mazu", "tudi", "guan", "yue", "xie"];
+/** Nights a run of twelve stays in one place. */
+export const STAY = 3;
+/** Nights a procession stays: the crowd grows from one to the next, and the last of them is the great one. How much smaller or larger it is than usual, in nights of a run of twelve. */
+export const SWELL = [-3, -2, -1, 1] as const;
+export const LEGS = SWELL.length;
 
 /** Acts a night has, acts to choose from, how often somebody may be pushed, and cold nights until nobody comes any more. */
 export const TURNS = 4;
@@ -72,7 +103,7 @@ export const DEBUT: Partial<Record<Kind | "boss", number>> = { stiff: 2, boss: 3
  * higher the rank, the fewer are quick to follow and the more are shy.
  */
 export const mixOf = (night: number, rank = 0): Partial<Record<Kind, number>> => {
-  const hard = Math.min(1.7, Math.max(0, Math.min(1, (night - 2) / 10) + 0.09 * rank + 0.03 * Math.max(0, night - LAST_NIGHT))), on = (k: Kind, share: number) => (night >= DEBUT[k]! ? share : 0);
+  const hard = Math.min(1.7, Math.max(0, Math.min(1.12, (night - 2) / 9) + 0.09 * rank + 0.03 * Math.max(0, night - LAST_NIGHT))), on = (k: Kind, share: number) => (night >= DEBUT[k]! ? share : 0);
   return {
     kid: night < 3 ? 8 : 6, easy: night < 3 ? 14 : Math.max(1, 12 - 7 * hard), stiff: on("stiff", 15 + 29 * hard), elder: on("elder", 3 + Math.min(8, (night - 6) * 0.5)),
     pair: on("pair", 5), star: on("star", 2), band: on("band", 2.5), press: on("press", 2), rebel: on("rebel", 4), guard: on("guard", 2),
@@ -86,7 +117,7 @@ export const LANTERN = 4;
 /** Share of the crowd that has to dance before the acts run out. Nothing else is asked of anybody. */
 export const PASS = 0.8;
 /** Beats of the chain, night by night, after which the square boils: from then on everybody waits for one neighbour fewer, and even rebels give in. */
-export const FEVERS = [12, 18, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60] as const;
+export const FEVERS = [12, 18, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70] as const;
 /** What an act is multiplied by when nobody is left standing; every act not needed for it counts once more. */
 export const FULL = 2;
 /** Heat of a good night. It decides what a night is worth, never whether it is won. */
@@ -174,7 +205,7 @@ export const CUPS: Record<Cup, { name: string; text: string; odds: number }> = {
   no: { name: "陰筊", text: "神明不答應", odds: 0.25 },
 };
 
-export type SecretId = "all" | "alone" | "long" | "late" | "both" | "clean" | "lovers" | "rebels" | "elders" | "once" | "thrice" | "cat" | "lantern" | "shove" | "legend";
+export type SecretId = "all" | "alone" | "long" | "late" | "both" | "clean" | "lovers" | "rebels" | "elders" | "once" | "thrice" | "cat" | "lantern" | "shove" | "legend" | "round" | "gods";
 export const SECRETS: Record<SecretId, { name: string; hint: string; done: string }> = {
   all: { name: "一呼百應", hint: "讓所有人都跳", done: "全場一起跳" },
   once: { name: "一招就夠", hint: "只用一招，就讓全場都跳", done: "第一招就帶動全場" },
@@ -190,5 +221,7 @@ export const SECRETS: Record<SecretId, { name: string; hint: string; done: strin
   clean: { name: "從不冷場", hint: "一次都別失手", done: "十二個晚上，沒有一次冷場" },
   thrice: { name: "連三聖筊", hint: "神明連續答應三次", done: "連擲三個聖筊" },
   cat: { name: "貓不從眾", hint: "廣場上有誰，怎麼樣都不跟？", done: "你摸了那隻誰也不跟的貓" },
+  round: { name: "六廟走透透", hint: "路沒有盡頭，但會繞回來", done: "遶境走完六間廟" },
+  gods: { name: "眾神雲集", hint: "每尊神都想出來走走", done: "請過每一尊神帶頭" },
   legend: { name: "傳說的一晚", hint: "熱度衝到最高", done: "一個晚上，熱度衝到「傳說」" },
 };

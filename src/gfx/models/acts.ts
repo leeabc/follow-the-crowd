@@ -6,25 +6,25 @@ import { T } from "@leeabc/engine/kit";
 import type { Kit, Mat, Model, V2, V3 } from "@leeabc/engine/kit";
 import { aim, arc, bulbs, lantern, lath, paints } from "./street.ts";
 
-const lit = (c: string, g: number): Mat => ({ c, t: T.glow, r: 0.3, g }), lacquer = (c: string, r = 0.35): Mat => ({ c, t: T.dark, r, s: 0.4 }), fabric = (c: string): Mat => ({ c, t: T.canvas, r: 0.85, s: 0.4 });
+export const lit = (c: string, g: number): Mat => ({ c, t: T.glow, r: 0.3, g }), lacquer = (c: string, r = 0.35): Mat => ({ c, t: T.dark, r, s: 0.4 }), fabric = (c: string): Mat => ({ c, t: T.canvas, r: 0.85, s: 0.4 });
 /** Fur, flames and feathers: a lock that starts at the origin along `d` and is bent towards `to` at its tip. */
-const lock = (k: Kit, at: V3, d: V3, to: V3, r: number, m: string, sides = 5) => {
+export const lock = (k: Kit, at: V3, d: V3, to: V3, r: number, m: string, sides = 5) => {
   const on = (t: number): V3 => [at[0] + d[0] * t + to[0] * t * t, at[1] + d[1] * t + to[1] * t * t, at[2] + d[2] * t + to[2] * t * t];
   k.tube([on(0), on(0.35), on(0.7), on(1)], r, { m, sides, r2: r * 0.12 });
 };
 /** A smooth way through all of the points, with `n` steps from each to the next. */
-const bend = (way: readonly V3[], n = 4): V3[] => way.flatMap((b, i) => {
+export const bend = (way: readonly V3[], n = 4): V3[] => way.flatMap((b, i) => {
   if (i === way.length - 1) return [b];
   const a = way[Math.max(0, i - 1)]!, c = way[i + 1]!, d = way[Math.min(way.length - 1, i + 2)]!, on = (t: number, k: 0 | 1 | 2) => 0.5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t ** 3);
   return Array.from({ length: n }, (_, j): V3 => [on(j / n, 0), on(j / n, 1), on(j / n, 2)]);
 });
 /** A cloud-scroll in the plane of the front, wound inwards from (r, 0). */
-const scroll = (r: number, turns: number, way: 1 | -1 = 1, n = 16): V2[] => Array.from({ length: n + 1 }, (_, i) => {
+export const scroll = (r: number, turns: number, way: 1 | -1 = 1, n = 16): V2[] => Array.from({ length: n + 1 }, (_, i) => {
   const t = i / n, a = t * turns * Math.PI * 2;
   return [Math.cos(a) * r * (1 - t * 0.82), way * Math.sin(a) * r * (1 - t * 0.82)];
 });
 /** A flat disc looking along +z. */
-const disc = (k: Kit, r: number, d: number, m: string, seg = 16) => k.turn(90, 0, 0, () => k.drum(r, d, seg, { m, b: Math.min(0.012, d * 0.3) }));
+export const disc = (k: Kit, r: number, d: number, m: string, seg = 16) => k.turn(90, 0, 0, () => k.drum(r, d, seg, { m, b: Math.min(0.012, d * 0.3) }));
 
 // ---- 舞龍 ----
 
@@ -33,7 +33,7 @@ const HIDE: Record<string, Mat> = {
 };
 const GIRTH = 0.3;
 /** Rows of scales over the back and flanks of a tube along z, each lifted at the end that points to the tail. */
-function scales(k: Kit, girth: (z: number) => number, from: number, to: number, rows: number, n: number) {
+export function scales(k: Kit, girth: (z: number) => number, from: number, to: number, rows: number, n: number) {
   const step = (to - from) / rows;
   for (let j = 0; j < rows; j++) for (let i = 0; i < n; i++) {
     const z = from + (j + 0.5) * step, r = girth(z), wide = ((r * 4.2) / n) * 0.62;
@@ -50,7 +50,7 @@ function trunk(k: Kit, girth: (z: number) => number, from: number, to: number, p
   k.pair(() => k.tube(on.map((z): V3 => [Math.sin(2.04) * (girth(z) + 0.022), Math.cos(2.04) * (girth(z) + 0.022), z]), 0.022, { m: "seam", sides: 5 }));
 }
 /** Flames along the spine, blown back towards the tail. */
-const crest = (k: Kit, y: number, z: number, h: number) => k.at(0, y, z, () => k.turn(0, 90, 0, () => {
+export const crest = (k: Kit, y: number, z: number, h: number) => k.at(0, y, z, () => k.turn(0, 90, 0, () => {
   k.prism([[-0.09, -0.03], [0.1, -0.03], [0.13, h * 0.35], [0.1, h * 0.62], [0.2, h], [0.02, h * 0.72], [-0.05, h * 0.3]], 0.05, { m: "fin", b: 0.012 });
   k.at(0.02, 0, 0, () => k.prism([[-0.05, 0], [0.05, 0], [0.07, h * 0.4], [0.11, h * 0.72], [0, h * 0.42]], 0.07, { m: "amber", b: 0 }));
 }));

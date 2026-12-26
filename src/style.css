@@ -248,13 +248,33 @@ canvas.ready { opacity: 1 !important; }
 #load i { display: block; height: 100%; width: 0; background: #ff7a4a; transition: width 0.2s; }
 
 #screen[data-kind="title"] { pointer-events: none; align-content: center; padding: 3rem clamp(1.5rem, 5vw, 6rem); background: linear-gradient(90deg, rgb(16 8 30 / 0.78), rgb(16 8 30 / 0.4) 30%, transparent 52%); }
-#screen[data-kind="title"] :is(button, .rank) { pointer-events: auto; }
+#screen[data-kind="title"] :is(button, .rank, .gift) { pointer-events: auto; }
 .logo { font-size: clamp(4.4rem, 10vw, 8.6rem); line-height: 1.05; letter-spacing: 0.06em; background: linear-gradient(#fff3d3, #ffb04a 48%, #ff4f3a); background-clip: text; -webkit-background-clip: text; color: transparent; filter: drop-shadow(0 0.2rem 0.9rem rgb(0 0 0 / 0.7)); }
 .pitch { margin: 0.9rem 0 2rem; font-size: 1.15rem; line-height: 1.75; text-shadow: 0 1px 0.6rem #000; }
 .menu { display: grid; gap: 0.65rem; width: min(19rem, 100%); }
 .menu .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; }
 .rank { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; text-align: center; }
 .rank small { color: var(--dim); display: block; font-size: 0.78rem; }
+.menu .btn span { display: grid; justify-items: center; line-height: 1.3; }
+.menu .btn.go small { color: #ffe2c4; }
+#night small { margin-left: 0.5rem; font: 500 0.95rem FairSans, sans-serif; color: var(--gold); }
+/* ---- choosing a god ---- */
+#screen .where { font-size: 2.6rem; color: var(--gold); }
+.where + .pitch { margin: 0.4rem 0 1.2rem; }
+.menu.gods { width: min(24rem, 100%); }
+.idols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+.idol { position: relative; display: grid; justify-items: center; padding: 0.3rem 0.2rem 0.35rem; border-radius: 0.8rem; border: 1px solid var(--hair); background: radial-gradient(circle at 50% 36%, color-mix(in srgb, var(--c) 45%, #3a2054), #1c1032 78%); transition: transform 0.15s, box-shadow 0.15s, filter 0.12s; }
+.idol canvas { width: 6.4rem; height: 6.4rem; margin: -0.3rem 0 -0.5rem; opacity: 0; transition: opacity 0.3s; mask: radial-gradient(closest-side, #000 78%, transparent); }
+.idol b { position: relative; text-shadow: 0 0 0.4rem #120822, 0 0 0.2rem #120822; }
+.idol b { font: 900 1rem/1.2 FairSerif, serif; }
+.idol[aria-pressed="true"] { transform: translateY(-0.2rem); border-color: var(--c); box-shadow: 0 0 0 2px var(--c), 0 0 1.4rem color-mix(in srgb, var(--c) 60%, transparent); }
+@media (hover: hover) { .idol:hover { filter: brightness(1.2); } }
+.gift { min-height: 4.4rem; padding: 0.6rem 0.9rem; border-radius: 0.8rem; background: rgb(18 9 32 / 0.78); border: 1px solid var(--hair); font-size: 0.95rem; }
+.gift b { font: 900 1.2rem FairSerif, serif; color: var(--gold); margin-right: 0.6rem; }
+.gift span { color: var(--dim); font-size: 0.85rem; }
+.gift span::after { content: ""; display: block; }
+.off { display: flex; gap: 0.65rem; }
+.off .go { flex: 1; }
 .best { margin-top: 1.1rem; color: var(--dim); font-size: 0.88rem; text-shadow: 0 1px 0.4rem #000; }
 .best b { color: var(--gold); }
 
@@ -398,6 +418,13 @@ canvas.ready { opacity: 1 !important; }
   .logo { font-size: 5rem; }
   .pitch { margin: 0.3rem 0 0; font-size: 1rem; }
   .menu { width: 19rem; max-width: 100%; }
+  .menu.gods { width: 100%; gap: 0.5rem; }
+  .idols { gap: 0.4rem; }
+  .idol canvas { width: 5rem; height: 5rem; }
+  .idol b { font-size: 0.92rem; }
+  .gift { min-height: 4rem; padding: 0.45rem 0.8rem; text-align: left; }
+  #screen .where { font-size: 2.1rem; }
+  .where + .pitch { margin: 0.1rem 0 0; }
   .best { margin-top: 0.6rem; }
   .choices { grid-auto-flow: row; grid-auto-columns: auto; width: 100%; gap: 0.55rem; }
   .choice { grid-template: auto auto auto / 4rem 1fr; min-height: 0; text-align: left; justify-items: start; column-gap: 0.9rem; row-gap: 0; padding: 0.65rem 0.9rem; }
@@ -441,5 +468,15 @@ canvas.ready { opacity: 1 !important; }
   .logo { font-size: 4.2rem; }
   .pitch { margin: 0.4rem 0 0.9rem; }
   .asking { gap: 0.5rem; padding-block: 0.7rem; }
+  .menu { gap: 0.45rem; }
+  /* The panel is too narrow here for the lamps beside the heat; its colour says the same. */
+  #stars { display: none; }
+  .menu.gods { width: 25rem; }
+  .idols { grid-template-columns: repeat(6, 1fr); gap: 0.3rem; }
+  .idol canvas { width: 3.8rem; height: 3.8rem; }
+  .idol b { font-size: 0.86rem; }
+  .gift { min-height: 0; padding: 0.4rem 0.8rem; }
+  #screen .where { font-size: 1.9rem; }
+  .where + .pitch { margin: 0.1rem 0 0.5rem; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: 0.01s !important; } }

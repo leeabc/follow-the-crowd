@@ -4,22 +4,22 @@ import { BASE, blob, bob, body, bowtie, cap, cloth, coat, dome, glasses, GOLD, h
 import type { Doll } from "../chibi.ts";
 
 /** Heavy locks combed from a parting over the brow, each to an angle from the nose and a height; `fan` is how far apart they begin. */
-function fringe(k: Kit, part: number, ends: readonly V2[], { r = 0.07, fan = 0.35 } = {}) {
+export function fringe(k: Kit, part: number, ends: readonly V2[], { r = 0.07, fan = 0.35 } = {}) {
   for (const [a, low] of ends) lock(k, part + (a - part) * fan, 0.87, a, low, r, { tip: 0.5, out: -0.006, lift: 0.008 });
 }
 /** The hair at the back down to `low`, and, unless there is a crown to it, the rim that shows under a hat. */
-function under(k: Kit, low = 0.52, rim = true) {
+export function under(k: Kit, low = 0.52, rim = true) {
   k.lathe([[skull(low) - 0.012, low - 0.014], [skull(low) + 0.02, low], [skull(low + 0.08) + 0.032, low + 0.08], [skull(0.79) + 0.022, 0.8]], 17, { m: "hair", from: 64, span: 232 });
   if (rim) k.lathe([[skull(0.76) + 0.002, 0.763], [skull(0.79) + 0.024, 0.785], [0.2, 0.86]], 12, { m: "hair", from: -72, span: 144 });
 }
 /** The hair on top of a head. */
-const crown = (k: Kit) => k.lathe([[skull(0.76) + 0.004, 0.763], ...dome(skull(0.79) + 0.024, 0.785, 0.165, 4)], 18, { m: "hair" });
+export const crown = (k: Kit) => k.lathe([[skull(0.76) + 0.004, 0.763], ...dome(skull(0.79) + 0.024, 0.785, 0.165, 4)], 18, { m: "hair" });
 /** Tight round curls, each at an angle from the nose and a height. */
-function curls(k: Kit, at: readonly V2[], r: number) {
+export function curls(k: Kit, at: readonly V2[], r: number) {
   for (const [a, y] of at) onHead(k, a, y, 0.012, () => egg(k, [0, 0, 0], [0.1, 1, 0], r, r, "hair"));
 }
 /** Half of something round, swelling towards +z from a place: half its width, half its height, and how far it swells. */
-const dab = (k: Kit, at: V3, r: V3, m: string, seg = 10) => k.at(at[0], at[1], at[2], () => k.scale(r[0], r[1], r[2], () => k.turn(90, 0, 0, () => k.lathe([[1, 0], [0.87, 0.5], [0.5, 0.87], [0, 1]], seg, { m }))));
+export const dab = (k: Kit, at: V3, r: V3, m: string, seg = 10) => k.at(at[0], at[1], at[2], () => k.scale(r[0], r[1], r[2], () => k.turn(90, 0, 0, () => k.lathe([[1, 0], [0.87, 0.5], [0.5, 0.87], [0, 1]], seg, { m }))));
 /** An apron over a trunk as wide as its wearer: a bib, a skirt down to `low`, and the band that holds them. */
 function apron(k: Kit, m: string, band: string, wide = 1, low = 0.1) {
   k.lathe([[0.174 * wide, low], [0.178 * wide, low + 0.012], [0.164 * wide, 0.2], [0.157 * wide, 0.262]], 14, { m, from: -84, span: 168 });
@@ -28,16 +28,16 @@ function apron(k: Kit, m: string, band: string, wide = 1, low = 0.1) {
   k.pair(() => k.tube([[0.068 * wide, 0.358, 0.104 * wide], [0.076, 0.397, 0.03], [0.05, 0.4, -0.07]], 0.012, { m: band, sides: 4 }));
 }
 /** Two plump ends of cloth standing up from where it is knotted, `r` wide. */
-function knot(k: Kit, m: string, r: number) {
-  k.pair(() => toward(k, [0.8, 1, 0.1], () => k.scale(1, 1, 0.6, () => k.lathe([[r * 0.5, 0], [r, r * 1.3], [r * 0.94, r * 2.1], [r * 0.56, r * 2.7], [0, r * 2.9]], 9, { m }))));
+export function knot(k: Kit, m: string, r: number) {
+  k.pair(() => toward(k, [0.8, 1, 0.1], () => k.scale(1, 1, 0.6, () => k.lathe([[r * 0.5, 0], [r, r * 1.3], [r * 0.94, r * 2.1], [r * 0.56, r * 2.7], [0, r * 2.9]], 7, { m }))));
   dab(k, [0, 0, r * 0.2], [r * 0.95, r * 0.9, r * 0.9], m, 8);
 }
 /** An egg, longest along the way it points, its middle at a place. */
-function egg(k: Kit, at: V3, way: V3, r: number, long: number, m: string) {
+export function egg(k: Kit, at: V3, way: V3, r: number, long: number, m: string) {
   k.at(at[0], at[1], at[2], () => toward(k, way, () => k.scale(r, long, r, () => k.lathe([[0, -1], [0.59, -0.81], [0.95, -0.31], [0.95, 0.31], [0.59, 0.81], [0, 1]], 6, { m }))));
 }
 /** A tool gripped by the right hand, with +y along the way it points: it turns with the arm that waves it. */
-const tool = (k: Kit, way: V3, f: () => void) => k.moving("armR", () => k.at(-PALM[0], PALM[1] - 0.02, PALM[2] + 0.012, () => toward(k, way, f)));
+export const tool = (k: Kit, way: V3, f: () => void) => k.moving("armR", () => k.at(-PALM[0], PALM[1] - 0.02, PALM[2] + 0.012, () => toward(k, way, f)));
 /** Something carried upright in a hand that is held `reach` before the body, with +y along the way it points. */
 const carried = (k: Kit, s: 1 | -1, reach: number, way: V3, f: () => void) => held(k, s, () => k.at(s * (PALM[0] - reach * 0.55), PALM[1] + reach * 0.45 - 0.02, PALM[2] + reach + 0.012, () => toward(k, way, f)), reach);
 /** A lens looking along +z, `r` wide. */
@@ -296,15 +296,15 @@ export const TRADE: Record<string, Doll> = {
   // Forty coins into the claw machine, and the bear has been carrying him home ever since.
   "guest 5": model({ ...BASE, top: cloth("#bfaee0"), bottom: cloth("#a99c8c"), knit: cloth("#fff3e2"), bear: cloth("#d6b48e"), cream: cloth("#fff3e2"), ribbon: cloth("#c98d9a"), ink: toy("#3a2a2c"), shoe: toy("#fff3e2") }, (k) => {
     body(k);
-    dab(k, [0, 0.165, 0.17], [0.155, 0.14, 0.17], "bear", 11);
-    dab(k, [0, 0.155, 0.3], [0.1, 0.095, 0.052], "cream", 10);
+    dab(k, [0, 0.165, 0.17], [0.155, 0.14, 0.17], "bear", 10);
+    dab(k, [0, 0.155, 0.3], [0.1, 0.095, 0.052], "cream", 9);
     k.pair(() => {
       egg(k, [0.125, 0.075, 0.33], [0.5, -0.1, 1], 0.062, 0.1, "bear");
       k.tube([[0.12, 0.235, 0.25], [0.225, 0.2, 0.285]], 0.045, { m: "bear", sides: 7, r2: 0.05, soft: true });
       blob(k, [0.13, 0.425, 0.25], [0.056, 0.054, 0.04], "bear", 8);
       dab(k, [0.06, 0.352, 0.388], [0.017, 0.02, 0.016], "ink", 6);
     });
-    blob(k, [0, 0.335, 0.28], [0.172, 0.112, 0.125], "bear", 12);
+    blob(k, [0, 0.335, 0.28], [0.172, 0.112, 0.125], "bear", 11);
     dab(k, [0, 0.305, 0.38], [0.062, 0.045, 0.042], "cream", 10);
     dab(k, [0, 0.322, 0.412], [0.022, 0.015, 0.018], "ink", 6);
     k.pair(() => dab(k, [0.05, 0.23, 0.33], [0.048, 0.036, 0.036], "ribbon", 7));
@@ -319,4 +319,128 @@ export const TRADE: Record<string, Doll> = {
       }, 14);
     }, { ears: false });
   }, 0.26),
+  // Eleven countries on her back, and she says that none of them has a night like this one: here, look, she is filming it.
+  "guest 6": model({ ...BASE, top: cloth("#fff3e2"), bottom: cloth("#b9ab92"), hat: cloth("#b3bf9f"), band: cloth("#8f9c80"), pack: cloth("#cf9aa2"), flap: cloth("#b98089"), roll: cloth("#e9dcc3"), cover: toy("#a9d8c4"), dark: toy("#30343f", 0.3), screen: shine("#cfe6ff", 1.5), shoe: toy("#8a6b58") }, (k) => {
+    body(k, { short: true });
+    k.at(0, 0.11, -0.235, () => {
+      k.box(0.32, 0.34, 0.18, { m: "pack", b: 0.06 });
+      k.at(0, 0.03, -0.09, () => k.box(0.22, 0.15, 0.07, { m: "flap", b: 0.03 }));
+      k.at(0, 0.24, -0.01, () => k.box(0.335, 0.12, 0.2, { m: "flap", b: 0.05 }));
+      egg(k, [0, 0.405, -0.01], [1, 0, 0], 0.068, 0.2, "roll");
+    });
+    k.pair(() => k.tube([[0.1, 0.36, -0.14], [0.095, 0.405, -0.02], [0.092, 0.35, 0.115], [0.115, 0.23, 0.13], [0.15, 0.17, 0]], 0.02, { m: "flap", sides: 5 }));
+    carried(k, -1, 0.17, [0, 1, 0.08], () => k.at(0.02, 0, 0.012, () => {
+      k.box(0.125, 0.21, 0.022, { m: "cover", b: 0.009 });
+      k.at(0, 0.012, -0.007, () => k.box(0.108, 0.186, 0.016, { m: "screen", b: 0.004 }));
+      k.at(0.026, 0.135, 0.01, () => (k.box(0.056, 0.056, 0.012, { m: "dark", b: 0.005 }), dab(k, [0, 0.028, 0.011], [0.016, 0.016, 0.006], "screen", 6)));
+    }));
+    head(k, () => {
+      under(k, 0.52);
+      fringe(k, 12, [[-50, 0.68], [-14, 0.715], [20, 0.71], [50, 0.69]]);
+      k.pair(() => {
+        for (const [y, r] of [[0.46, 0.058], [0.375, 0.053], [0.295, 0.045]] as const) egg(k, [0.245 - (0.46 - y) * 0.2, y, 0.04 + (0.46 - y) * 0.35], [0, 1, 0], r, 0.052, "hair");
+      });
+      worn(k, () => {
+        k.lathe([[0.27, -0.02], [0.372, -0.075], [0.382, -0.064], [0.285, 0.02]], 20, { m: "hat" });
+        k.lathe([[0.284, 0.015], [0.281, 0.055]], 18, { m: "band" });
+        k.lathe([[0.28, 0.05], [0.268, 0.13], [0.22, 0.18], [0.12, 0.205], [0, 0.21]], 18, { m: "hat" });
+      }, 19);
+    }, { ears: false });
+  }, 0.17),
+  // From up there one sees everything, says the smaller one. From down here one sees two small shoes, and is content.
+  "guest 7": model({ ...BASE, top: cloth("#c4b49a"), bottom: cloth("#8d8276"), shirt: cloth("#fff6e6"), coat: cloth("#cbbce6"), knit: cloth("#a9c4b4"), ink: toy("#3a2a2c"), cheek: cloth("#f59a94"), boot: toy("#fff3e2"), shoe: toy("#6a4a44") }, (k) => {
+    body(k, { wide: 1.08 });
+    dab(k, [0, 0.3, 0.115], [0.055, 0.1, 0.03], "shirt", 8);
+    head(k, () => {
+      under(k, 0.53, false);
+      crown(k);
+      fringe(k, 22, [[-42, 0.725], [-8, 0.735], [40, 0.725]], { r: 0.075 });
+      // The child belongs to his head for tonight, and nods when he does.
+      k.lathe([[0.13, 0.9], [0.142, 0.97], [0.12, 1.06], [0.06, 1.12]], 11, { m: "coat" });
+      k.pair(() => {
+        k.tube([[0.07, 0.95, 0.03], [0.165, 0.95, 0.15], [0.235, 0.86, 0.185], [0.262, 0.75, 0.165]], 0.05, { m: "knit", sides: 6, r2: 0.041 });
+        egg(k, [0.272, 0.705, 0.18], [0.35, -0.25, 1], 0.046, 0.064, "boot");
+        k.tube([[0.09, 1.08, 0.01], [0.15, 1.0, 0.09], [0.1, 0.945, 0.17]], 0.036, { m: "coat", sides: 5 });
+        blob(k, [0.09, 0.945, 0.18], [0.032, 0.03, 0.032], "skin", 6);
+      });
+      k.at(0, 1.215, 0.012, () => {
+        blob(k, [0, 0, 0], [0.15, 0.132, 0.14], "skin", 12);
+        k.at(0, 0.014, -0.012, () => k.turn(-14, 0, 0, () => k.lathe([[0.148, -0.012], [0.166, 0.002], [0.162, 0.04], [0.12, 0.115], [0, 0.145]], 13, { m: "coat" })));
+        k.pair(() => {
+          egg(k, [0.095, 0.13, -0.035], [0.45, 1, 0], 0.042, 0.055, "coat");
+          dab(k, [0.054, -0.018, 0.125], [0.017, 0.022, 0.012], "ink", 6);
+          dab(k, [0.09, -0.056, 0.092], [0.024, 0.017, 0.016], "cheek", 6);
+        });
+        k.tube([[-0.02, -0.046, 0.136], [0, -0.054, 0.139], [0.02, -0.046, 0.136]], 0.006, { m: "ink", sides: 3 });
+      });
+    }, { ears: false });
+  }),
+  // She has brought her own chair, her own breeze, and an opinion on every dancer.
+  "guest 8": model({ ...BASE, top: cloth("#b9a8d6"), bottom: cloth("#a58a92"), collar: cloth("#fff3e2"), paper: cloth("#fff3dc"), rose: cloth("#d9a7ac"), wood: cloth("#a87c55"), canvas: cloth("#a9c4b4"), gold: GOLD, hair: cloth("#dcd5de"), shoe: toy("#7a5a62") }, (k) => {
+    body(k, { skirt: 0.09, flare: 0.195, wide: 1.06 });
+    k.lathe([[0.167, 0.222], [0.162, 0.262]], 14, { m: "top" });
+    k.lathe([[0.135, 0.335], [0.142, 0.342], [0.092, 0.408]], 14, { m: "collar" });
+    for (const y of [0.22, 0.27]) dab(k, [0, y, 0.152], [0.014, 0.014, 0.012], "gold", 6);
+    carried(k, -1, 0.1, [0, 1, 0.12], () => k.turn(0, 0, 20, () => {
+      k.tube([[0, -0.06, 0], [0, 0.05, 0]], 0.014, { m: "wood", sides: 5 });
+      // The fan: pleats of paper, a rosy border, and ribs that meet in the hand.
+      for (let i = 0; i < 9; i++) k.at(0, 0.02, 0, () => k.turn(0, 0, -72 + i * 18, () => k.turn(0, i % 2 ? 16 : -16, 0, () => (k.prism([[-0.008, 0.02], [0.008, 0.02], [0.031, 0.175], [-0.031, 0.175]], 0.007, { m: "paper", b: 0 }), k.prism([[-0.031, 0.172], [0.031, 0.172], [0.037, 0.215], [-0.037, 0.215]], 0.008, { m: "rose", b: 0 })))));
+    }));
+    carried(k, 1, 0, [0, 1, 0], () => k.at(0.03, -0.12, 0.02, () => k.turn(0, 74, 0, () => {
+      k.at(0, 0.115, 0, () => k.box(0.21, 0.045, 0.075, { m: "canvas", b: 0.018 }));
+      k.pair(() => k.tube([[0.085, 0, 0.012], [-0.085, 0.13, 0.012]], 0.013, { m: "wood", sides: 5 }));
+    })));
+    head(k, () => {
+      under(k, 0.52, false);
+      crown(k);
+      curls(k, [[-62, 0.73], [-37, 0.765], [-12, 0.775], [13, 0.775], [38, 0.765], [63, 0.73], [84, 0.62], [-84, 0.62], [50, 0.86], [-50, 0.86], [0, 0.875], [118, 0.57], [-118, 0.57], [160, 0.56], [-160, 0.56]], 0.066);
+      onHead(k, 52, 0.79, 0.07, () => k.turn(0, 0, 20, () => bowtie(k, [0, 0, 0], 0.1, "rose")));
+    }, { ears: false });
+  }, 0.1),
+  // His ears shine, his sword shines, and the dark side of the night market does not stand a chance.
+  "guest 9": model({ ...BASE, top: cloth("#fff3e2"), bottom: cloth("#a99cc0"), stripe: cloth("#c9b6e6"), ears: shine("#d8c4ff", 1.15), inner: shine("#ffd9ee", 1.5), blade: shine("#c4aaff", 2.6), grip: toy("#6f6a78", 0.35), shoe: toy("#fff6e6") }, (k) => {
+    body(k);
+    k.lathe([[0.1535, 0.205], [0.1535, 0.25]], 14, { m: "stripe" });
+    k.at(0, 0.39, -0.03, () => k.turn(-14, 0, 0, () => k.hoop(0.115, 0.036, { m: "stripe", seg: 14, sides: 6 })));
+    carried(k, -1, 0.12, [-0.85, 1, 0.3], () => {
+      k.lathe([[0.024, -0.08], [0.027, 0.055], [0.034, 0.062], [0.03, 0.08]], 8, { m: "grip" });
+      k.lathe([[0.023, 0.075], [0.023, 0.5], [0.014, 0.535], [0, 0.545]], 8, { m: "blade" });
+    });
+    head(k, () => {
+      under(k, 0.55, false);
+      crown(k);
+      fringe(k, -20, [[-58, 0.655], [-30, 0.7], [4, 0.715], [32, 0.705], [58, 0.66]], { fan: 0.5 });
+      k.tube(Array.from({ length: 9 }, (_, i): V3 => { const t = (i / 8 - 0.5) * 2.7; return [Math.sin(t) * 0.284, 0.655 + Math.cos(t) * 0.302, 0]; }), 0.017, { m: "grip", sides: 5 });
+      k.pair((s) => k.at(0.105, 0.93, 0, () => k.turn(0, 0, s > 0 ? -10 : -20, () => {
+        k.scale(1, 1, 0.55, () => k.lathe([[0.034, 0], [0.058, 0.09], [0.06, 0.17], [0.038, 0.25], [0, 0.275]], 9, { m: "ears" }));
+        k.at(0, 0.13, 0.026, () => dab(k, [0, 0, 0], [0.033, 0.09, 0.014], "inner", 8));
+      })));
+    }, { ears: false });
+  }, 0.12),
+  // One more delivery, he has told them. That was an hour ago, and the soup is on his back.
+  "guest 10": model({ ...BASE, top: cloth("#b5a99a"), bottom: cloth("#6f675f"), light: cloth("#f3ead8"), box: cloth("#efe2cb"), lid: cloth("#b7a8cf"), shell: toy("#f3ead8", 0.2), trim: toy("#a9a0c4", 0.3), pane: toy("#4a4a58", 0.1), collar: cloth("#d9c9b4"), shoe: toy("#4a4038") }, (k) => {
+    body(k, { hand: "lid" });
+    for (const [y, r] of [[0.196, 0.1545], [0.272, 0.149]] as const) k.lathe([[r, y], [r - 0.002, y + 0.026]], 14, { m: "light" });
+    k.at(0, 0.392, 0, () => k.hoop(0.105, 0.036, { m: "collar", seg: 14, sides: 6 }));
+    k.at(0, 0.09, -0.275, () => {
+      k.box(0.4, 0.36, 0.26, { m: "box", b: 0.04 });
+      k.at(0, 0.3, 0, () => k.box(0.42, 0.075, 0.28, { m: "lid", b: 0.03 }));
+      k.at(0, 0.09, -0.13, () => k.box(0.24, 0.12, 0.012, { m: "lid", b: 0.005 }));
+      k.pair(() => k.at(0.2, 0.17, 0, () => k.box(0.012, 0.03, 0.2, { m: "lid", b: 0.004 })));
+    });
+    k.pair(() => k.tube([[0.1, 0.37, -0.12], [0.095, 0.41, -0.02], [0.092, 0.35, 0.115], [0.12, 0.23, 0.125], [0.15, 0.17, 0]], 0.02, { m: "lid", sides: 5 }));
+    // The helmet, upside up, on his hip.
+    carried(k, 1, 0.09, [0.12, 1, 0], () => k.at(0.075, 0.035, 0.02, () => k.turn(0, 24, 0, () => {
+      k.lathe([[0.1, -0.075], [0.128, -0.07], [0.138, 0], [0.12, 0.075], [0.07, 0.125], [0, 0.14]], 14, { m: "shell" });
+      k.at(0, 0, 0.0, () => k.lathe([[0.141, -0.022], [0.137, 0.05], [0.115, 0.084]], 8, { m: "pane", from: -62, span: 124 }));
+      k.lathe([[0.139, -0.052], [0.142, -0.036], [0.14, -0.024]], 14, { m: "trim" });
+    })));
+    head(k, () => {
+      under(k, 0.54, false);
+      crown(k);
+      fringe(k, -30, [[-54, 0.69], [-20, 0.725], [16, 0.715], [50, 0.69]]);
+      // What a helmet leaves behind.
+      for (const [a, up, r] of [[30, 1, 0.05], [150, 1.25, 0.055], [260, 0.9, 0.05]] as const) k.turn(0, a, 0, () => egg(k, [0, 0.95, 0.05], [0, up, 0.9], r, 0.1, "hair"));
+    }, { ears: false });
+  }, 0.09),
 };

@@ -2,6 +2,8 @@
 import { Block, MANY, MESH, Renderer, Swarm } from "@leeabc/engine";
 import type { Board, Buffer, Gpu, Pass, Pipeline, Scene, Sight, VertexLayout } from "@leeabc/engine";
 import { norm } from "@leeabc/engine/math";
+import type { P3 } from "@leeabc/engine/math";
+import { VISAGES } from "./face.ts";
 import { MODELS } from "./models.ts";
 import { CAST } from "./models/people.ts";
 import { GRAINS, OWN } from "./shaders.ts";
@@ -17,7 +19,11 @@ export interface Frame extends Scene {
     /** Rings of light: x, z, radius, strength, and the colour of each. */
     pulses: Float32Array; tones: Float32Array;
     oval: [number, number]; wet: number; party: number;
+    /** What the slabs of the square and those of the rings are tinted with. */
+    stone: P3; ring: P3;
   };
+  /** 1 where there is the sea behind the town. */
+  sea: number;
   /** One of them alone, for a portrait, without the square. */
   solo: boolean;
 }
@@ -41,10 +47,17 @@ const inHand = (): Sight => ({ least: 14 / (Math.min(innerWidth, innerHeight) * 
 export class Engine extends Renderer {
   readonly swarm: Swarm;
   private last = 0;
-  private own: Record<"clouds" | "back" | "ground" | "mark" | "folk" | "folkCaster" | "haze", Pipeline>;
+  private own: Record<"clouds" | "back" | "ground" | "mark" | "folk" | "god" | "folkCaster" | "haze", Pipeline>;
   private folk: Buffer[];
   private marks: Buffer;
   private ground = new Block(OWN.ground.structs.get("Floor")!);
+  private back = new Block(OWN.back.structs.get("Back")!);
+  /** The faces of the gods, by the names of their models. */
+  private visages = new Map(CAST.filter((name) => name.startsWith("prince")).map((name) => {
+    const [, id = "nezha", mate] = name.split(" "), block = new Block(OWN.god.structs.get("Visage")!);
+    for (const [field, value] of Object.entries(VISAGES[(mate ? "fan" : id) as keyof typeof VISAGES])) block.set(field, typeof value === "object" ? [...value] : Number(value));
+    return [name, block] as const;
+  }));
   private fog = new Block(OWN.haze.structs.get("Fog")!);
   private now!: Frame;
 
@@ -56,7 +69,7 @@ export class Engine extends Renderer {
     this.own = {
       clouds: gpu.pipeline({ shader: O.clouds, targets: ["rgba8"] }), back: gpu.pipeline({ shader: O.back, ...solid }), ground: gpu.pipeline({ shader: O.ground, ...solid, strip: true }),
       mark: gpu.pipeline({ shader: O.mark, buffers: [SPOT], ...solid, depth: { write: false, test: true }, blend: "over", strip: true }),
-      folk: gpu.pipeline({ shader: O.folk, buffers: [MESH, PERSON], ...solid }), folkCaster: gpu.pipeline({ shader: O.folkCaster, buffers: [MESH, PERSON], fs: null, depth: { write: true, test: true, bias: [3, 1.5] } }),
+      folk: gpu.pipeline({ shader: O.folk, buffers: [MESH, PERSON], ...solid }), god: gpu.pipeline({ shader: O.god, buffers: [MESH, PERSON], ...solid }), folkCaster: gpu.pipeline({ shader: O.folkCaster, buffers: [MESH, PERSON], fs: null, depth: { write: true, test: true, bias: [3, 1.5] } }),
       haze: gpu.pipeline({ shader: O.haze, targets: ["rgba16f"] }),
     };
     this.swarm = new Swarm(gpu, GRAINS, this.small ? HAND : DESK);
@@ -84,8 +97,9 @@ export class Engine extends Renderer {
     this.now = f;
     f.bins.forEach(({ n, data }, i) => n && this.gpu.write(this.folk[i]!, data.subarray(0, n * FOLK_FLOATS)));
     if (f.markCount) this.gpu.write(this.marks, f.marks.subarray(0, f.markCount * MARK_FLOATS));
-    const { pulses, tones, oval, wet, party } = f.floor;
-    this.ground.set("pulse", pulses).set("tone", tones).set("oval", oval).set("wet", wet).set("party", party);
+    const { pulses, tones, oval, wet, party, stone, ring } = f.floor;
+    this.ground.set("pulse", pulses).set("tone", tones).set("oval", oval).set("wet", wet).set("party", party).set("stone", [...stone, 1]).set("ring", [...ring, 1]);
+    this.back.set("sea", f.sea);
     this.fog.set("steps", f.solo ? 0 : this.small ? 6 : [6, 9, 14][this.quality]!);
     this.draw(f);
   }
@@ -98,25 +112,29 @@ export class Engine extends Renderer {
     this.swarm.share = [0.25, 0.6, 1][this.quality]! * (this.small ? 0.4 : 1);
     this.swarm.advance(g, dt, [0, -1, 0], {});
   }
-  private people(p: Pass, pipe: Pipeline, shadow: boolean) {
+  private people(p: Pass, shadow: boolean) {
+    const { folk, god, folkCaster } = this.own;
     const many = this.now.bins.reduce((sum, b) => sum + b.n, 0) > MANY_FOLK;
     this.now.bins.forEach(({ n }, i) => {
       if (!n) return;
       // Whoever has not been built yet sends the first of their kind.
-      const name = CAST[i]!, as = (who: string) => this.meshes.get(who !== "prince" && (many || shadow) ? far(who) : who), m = as(name) ?? as(name.split(" ")[0]!);
+      const name = CAST[i]!, holy = name.startsWith("prince"), as = (who: string) => this.meshes.get(!holy && (many || shadow) ? far(who) : who), m = as(name) ?? as(name.split(" ")[0]!);
       // Eyes and buttons cast no shadow that anybody could see.
-      if (m) p.use(pipe).push("P", m.paint).mesh([m.vertices, this.folk[i]!], m.index).draw(shadow ? m.cuts.at(-1)! : m.count, n);
+      if (!m) return;
+      p.use(shadow ? folkCaster : holy ? god : folk);
+      if (holy && !shadow) p.push("Z", this.visages.get(name)!);
+      p.push("P", m.paint).mesh([m.vertices, this.folk[i]!], m.index).draw(shadow ? m.cuts.at(-1)! : m.count, n);
     });
   }
   protected override shadows(p: Pass) {
-    this.people(p, this.own.folkCaster, true);
+    this.people(p, true);
   }
   protected override solids(p: Pass) {
     const { own, now } = this;
-    this.people(p, own.folk, false);
+    this.people(p, false);
     p.mesh([]);
     if (!now.solo) p.use(own.ground).push("G", this.ground).draw(4);
-    p.use(own.back).draw(3);
+    p.use(own.back).push("B", this.back).draw(3);
     if (now.markCount) p.use(own.mark).mesh([this.marks]).draw(4, now.markCount);
   }
   protected override haze(p: Pass) {

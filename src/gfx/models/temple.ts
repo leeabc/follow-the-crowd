@@ -4,24 +4,24 @@ import type { Kit, Model, V2, V3 } from "@leeabc/engine/kit";
 import { aim, bulbs, lantern, paints, script } from "./street.ts";
 
 /** Floor of the porch, line of the columns, face of the wall, half the width between the outer and the inner columns, height of the beams, width of the great door. */
-const FLOOR = 0.75, PORCH = 1.35, WALL = -0.25, SIDE = 8.3, INNER = 3.1, BEAM = 4.35, DOOR = 2.7;
+export const FLOOR = 0.75, PORCH = 1.35, WALL = -0.25, SIDE = 8.3, INNER = 3.1, BEAM = 4.35, DOOR = 2.7;
 
 /** Half a roof that steepens towards its ridge and lifts its corners like wings. */
-interface Sweep {
+export interface Sweep {
   /** Width at the eaves, how far it reaches out and falls, and how much the corners rise. */
   w: number; run: number; drop: number; lift: number;
   /** Height and depth of the ridge. */
   y: number; z: number;
 }
 /** A place on a roof: u from -1 to 1 along it, v from 0 at the ridge to 1 at the eaves. */
-const on = (s: Sweep, u: number, v: number): V3 => [u * (s.w / 2) * (0.965 + 0.035 * v), s.y - s.drop * v * (1.42 - 0.42 * v) + s.lift * Math.abs(u) ** 3.4 * (0.45 + 0.55 * v * v), s.z + s.run * v];
+export const on = (s: Sweep, u: number, v: number): V3 => [u * (s.w / 2) * (0.965 + 0.035 * v), s.y - s.drop * v * (1.42 - 0.42 * v) + s.lift * Math.abs(u) ** 3.4 * (0.45 + 0.55 * v * v), s.z + s.run * v];
 /** Builds `f` on a roof with x along it and z running down it. */
-const upon = (k: Kit, s: Sweep, u: number, v: number, f: () => void) => {
+export const upon = (k: Kit, s: Sweep, u: number, v: number, f: () => void) => {
   const e = 0.01, p = on(s, u, v), a = on(s, u - e, v), b = on(s, u + e, v), c = on(s, u, v - e), d = on(s, u, v + e);
   k.at(...p, () => k.turn((Math.atan2(c[1] - d[1], d[2] - c[2]) * 180) / Math.PI, 0, (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI, f));
 };
 /** Lays the tiles: broad pans below, a round tile over every joint, a disc at the end of each row and a painted soffit. */
-function tiled(k: Kit, s: Sweep, rows: number, from = -1, to = 1) {
+export function tiled(k: Kit, s: Sweep, rows: number, from = -1, to = 1) {
   const cols = Math.round((s.w * (to - from)) / 2 / 0.31), at = (i: number) => from + ((to - from) * i) / cols, long = Math.hypot(s.run, s.drop) / rows;
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i += 2) upon(k, s, (at(i) + at(Math.min(cols, i + 2))) / 2, (j + 0.5) / rows, () => k.at(0, -0.05, 0, () => k.turn(-2, 0, 0, () => k.box(((s.w * (to - from)) / 2 / cols) * Math.min(2, cols - i) + 0.02, 0.05, long * 1.12, { m: "tile", b: 0 }))));
@@ -43,13 +43,13 @@ function tiled(k: Kit, s: Sweep, rows: number, from = -1, to = 1) {
 /** One of the coloured shards that everything on a roof is covered with. */
 const SHARDS = ["azure", "coral", "sun", "mint", "snow"] as const;
 /** A posy of porcelain petals. */
-const posy = (k: Kit, r: number, m: string, heart = "sun") => (k.leaves(r, 22, { m, size: r * 0.9 }), k.at(0, r, 0, () => k.at(0, -r * 0.2, r * 0.75, () => k.ball(r * 0.28, 6, { m: heart }))));
+export const posy = (k: Kit, r: number, m: string, heart = "sun") => (k.leaves(r, 22, { m, size: r * 0.9 }), k.at(0, r, 0, () => k.at(0, -r * 0.2, r * 0.75, () => k.ball(r * 0.28, 6, { m: heart }))));
 
-interface Ridge { half: number; y: number; z: number; h: number; lift: number; reach: number; from?: number }
+export interface Ridge { half: number; y: number; z: number; h: number; lift: number; reach: number; from?: number }
 /** Height of the ridge's foot at x; past `half` it runs on into the tail. */
-const crest = (r: Ridge, x: number) => r.y + r.lift * (Math.abs(x) / (r.half + r.reach)) ** 3.6;
+export const crest = (r: Ridge, x: number) => r.y + r.lift * (Math.abs(x) / (r.half + r.reach)) ** 3.6;
 /** 燕尾脊: a wall of coloured panels along the top of a roof whose ends rise, narrow and part like the tail of a swallow. */
-function swallowtail(k: Kit, r: Ridge) {
+export function swallowtail(k: Kit, r: Ridge) {
   const n = 26, end = r.half + r.reach, tall = (x: number) => r.h * (1 - 0.62 * Math.max(0, (Math.abs(x) - r.half * 0.7) / (end - r.half * 0.7)) ** 1.2);
   const from = r.from ?? 0, xs = Array.from({ length: n + 1 }, (_, i) => from + (end * 0.93 - from) * (i / n));
   k.at(0, 0, r.z, () => k.pair(() => {
@@ -73,7 +73,7 @@ function swallowtail(k: Kit, r: Ridge) {
   }));
 }
 /** The band that runs down the edge of a roof and curls up where it ends, with a little stage of figures on it. */
-function verge(k: Kit, s: Sweep, u: number) {
+export function verge(k: Kit, s: Sweep, u: number) {
   const n = 9;
   for (let i = 0; i < n; i++) upon(k, s, u, (i + 0.5) / n, () => (k.box(0.34, 0.22, (Math.hypot(s.run, s.drop) / n) * 1.12, { m: i % 3 === 1 ? "porcelain" : "coral", b: 0 }), k.at(0, 0.2, 0, () => k.box(0.42, 0.08, (Math.hypot(s.run, s.drop) / n) * 1.12, { m: "tile", b: 0 }))));
   const [x, y, z] = on(s, u, 1);
@@ -86,9 +86,9 @@ function verge(k: Kit, s: Sweep, u: number) {
   });
 }
 
-interface Hide { m: string; belt?: string; fin?: string; head?: string; r: number; n: number; legs?: readonly number[] }
+export interface Hide { m: string; belt?: string; fin?: string; head?: string; r: number; n: number; legs?: readonly number[] }
 /** A dragon along a path from the tip of its tail to its neck: a scale to every step, a comb of spines, claws, and a head that looks along `gaze`. */
-function dragon(k: Kit, way: (t: number) => V3, gaze: V3, o: Hide) {
+export function dragon(k: Kit, way: (t: number) => V3, gaze: V3, o: Hide) {
   const { r, n, m, belt = m, fin = m, head = m } = o, girth = (t: number) => r * (0.22 + 0.78 * Math.min(1, Math.sin(Math.min(1, t * 1.25) * Math.PI * 0.5) * 1.15)) * (1 - 0.18 * Math.max(0, t - 0.85) * 6);
   for (let i = 0; i < n; i++) {
     const t = i / n, a = way(t), b = way((i + 1.25) / n);
@@ -117,7 +117,7 @@ function dragon(k: Kit, way: (t: number) => V3, gaze: V3, o: Hide) {
 }
 
 /** A phoenix facing +x, its tail spread behind it. */
-function phoenix(k: Kit, m: string) {
+export function phoenix(k: Kit, m: string) {
   k.at(0, 0.12, 0, () => k.scale(1.35, 1, 0.9, () => k.ball(0.15, 8, { m })));
   k.tube([[0.12, 0.3, 0], [0.26, 0.46, 0.02], [0.24, 0.62, 0.04], [0.34, 0.68, 0.06]], 0.08, { m, sides: 6, r2: 0.05 });
   k.at(0.4, 0.68, 0.06, () => aim(k, [1, -0.15, 0.1], () => k.lathe([[0.045, 0], [0, 0.16]], 4, { m: "gold" })));
@@ -129,7 +129,7 @@ function phoenix(k: Kit, m: string) {
   k.pair(() => k.at(0, 0.28, 0.12, () => k.turn(-35, 0, 30, () => k.prism([[-0.12, 0], [0.12, 0], [0.02, 0.42], [-0.2, 0.36]], 0.03, { m: "snow", b: 0 }))));
 }
 /** 雙龍搶珠 on the upper ridge, with a pagoda between them. */
-function skyline(k: Kit, y: number, z: number) {
+export function skyline(k: Kit, y: number, z: number) {
   k.at(0, y, z, () => {
     // Seven little storeys, each with its own turned-up eaves.
     for (let i = 0; i < 4; i++) k.at(0, i * 0.4, 0, () => {
@@ -152,7 +152,7 @@ function skyline(k: Kit, y: number, z: number) {
 }
 
 /** One arm of the brackets that carry the eaves: painted blocks, each layer reaching further out. */
-function bracket(k: Kit, tint: string) {
+export function bracket(k: Kit, tint: string) {
   const other = tint === "blue" ? "teal" : "blue";
   for (let i = 0; i < 3; i++) k.at(0, i * 0.19, i * 0.2, () => {
     k.box(0.3 + i * 0.16, 0.1, 0.16, { m: i % 2 ? other : tint, b: 0 });
@@ -161,7 +161,7 @@ function bracket(k: Kit, tint: string) {
   });
 }
 /** A painted beam from post to post: gold edges, a picture in the middle, knots of colour at the ends. */
-function beam(k: Kit, w: number, h: number, base: string, field: string) {
+export function beam(k: Kit, w: number, h: number, base: string, field: string) {
   k.box(w, h, 0.34, { m: base, b: 0.02 });
   k.at(0, 0, 0.17, () => {
     for (const y of [0.03, h - 0.08]) k.at(0, y, 0, () => k.box(w, 0.05, 0.05, { m: "gold", b: 0 }));
@@ -171,7 +171,7 @@ function beam(k: Kit, w: number, h: number, base: string, field: string) {
   });
 }
 /** 龍柱: a column of pale stone with a dragon wound about it, its head reared towards the square. */
-function dragonColumn(k: Kit, h: number, turns: number, from: number) {
+export function dragonColumn(k: Kit, h: number, turns: number, from: number) {
   k.lathe([[0.46, 0], [0.46, 0.12], [0.36, 0.2], [0.42, 0.34], [0.3, 0.46]], 8, { m: "granite", from: 22.5 });
   k.at(0, 0.44, 0, () => k.lathe([[0.27, 0], [0.25, h - 0.7], [0.36, h - 0.5], [0.36, h - 0.44], [0, h - 0.44]], 12, { m: "jade" }));
   const way = (t: number): V3 => {
@@ -189,7 +189,7 @@ function dragonColumn(k: Kit, h: number, turns: number, from: number) {
 }
 
 /** Leaf of a door, hinged at the origin and reaching along +x: red lacquer with rows of gold studs. */
-function leaf(k: Kit, w: number, h: number) {
+export function leaf(k: Kit, w: number, h: number) {
   k.at(w / 2, 0, 0, () => {
     k.box(w * 0.97, h, 0.1, { m: "red", b: 0.015 });
     k.at(0, 0.12, 0.05, () => { for (let j = 0; j < 9; j++) k.at(0, j * ((h - 0.42) / 8), 0, () => k.row(Math.round(w / 0.25), w * 0.76, () => k.turn(90, 0, 0, () => k.lathe([[0.062, 0], [0.045, 0.05], [0, 0.065]], 7, { m: "gold" })))); });
@@ -197,7 +197,7 @@ function leaf(k: Kit, w: number, h: number) {
   k.at(w * 0.86, h * 0.44, 0.06, () => k.turn(90, 0, 0, () => (k.lathe([[0.17, 0], [0.15, 0.04], [0.08, 0.08], [0, 0.09]], 10, { m: "gold" }), k.at(0, 0.09, 0.12, () => k.hoop(0.11, 0.022, { m: "gold", seg: 12, sides: 4 })))));
 }
 /** A round window of stone rods over a warm room. */
-function lattice(k: Kit, r: number) {
+export function lattice(k: Kit, r: number) {
   k.turn(90, 0, 0, () => {
     k.at(0, 0.02, 0, () => k.drum(r, 0.02, 24, { m: "hall", b: 0 }));
     k.lathe([[r + 0.24, 0], [r + 0.24, 0.12], [r + 0.16, 0.2], [r + 0.04, 0.16], [r, 0.04]], 28, { m: "granite" });
@@ -208,7 +208,7 @@ function lattice(k: Kit, r: number) {
   });
 }
 /** A door in its frame of stone, with a board over it. `ajar` turns both leaves out of the way. */
-function gate(k: Kit, w: number, h: number, ajar: boolean) {
+export function gate(k: Kit, w: number, h: number, ajar: boolean) {
   k.at(0, 0, ajar ? -1.6 : 0.02, () => k.box(w, h, 0.04, { m: "hall", b: 0 }));
   k.pair(() => {
     k.at(w / 2 + 0.16, 0, 0.1, () => k.box(0.32, h + 0.3, 0.36, { m: "granite", b: 0.03 }));
@@ -278,7 +278,7 @@ export const temple: Model = {
         k.at(2.45, 1.05, 0.04, () => { for (const [y, h, m] of [[0, 1.5, "carved"], [1.62, 0.7, "teal"]] as const) k.at(0, y, 0, () => (k.box(0.78, h, 0.08, { m: "gold", b: 0.01 }), k.at(0, 0.05, 0.03, () => k.box(0.68, h - 0.1, 0.08, { m, b: 0.01 })))); });
         k.at(2.45, 1.25, 0.14, () => k.lathe([[0.18, 0], [0.24, 0.3], [0.12, 0.6], [0.16, 0.85]], 8, { m: "carved" }));
         // Boards with gold letters stand over the side doors.
-        k.at(4.75, 3.02, 0.26, () => k.turn(8, 0, 0, () => (k.box(1.7, 0.56, 0.1, { m: "gold", b: 0.03 }), k.at(0, 0.06, 0.04, () => k.box(1.56, 0.44, 0.08, { m: "crimson", b: 0 })), k.at(0, 0.28, 0.1, () => script(k, "大同", 0.36, "gold", { gap: 1.7 })))));
+        k.at(4.75, 3.02, 0.26, () => k.turn(8, 0, 0, () => (k.box(1.7, 0.56, 0.1, { m: "gold", b: 0.03 }), k.at(0, 0.06, 0.04, () => k.box(1.56, 0.44, 0.08, { m: "crimson", b: 0 })), k.at(0, 0.28, 0.1, () => script(k, "平安", 0.36, "gold", { gap: 1.7 })))));
       });
     });
 
@@ -302,8 +302,8 @@ export const temple: Model = {
 
     // The lower roof, in two wings and a low middle.
     tiled(k, LOW, 8);
+    swallowtail(k, { half: 8.7, y: LOW.y - 0.05, z: LOW.z, h: 0.72, lift: 1.5, reach: 0.55, from: 4.15 });
     k.pair(() => {
-      swallowtail(k, { half: 8.7, y: LOW.y - 0.05, z: LOW.z, h: 0.72, lift: 1.5, reach: 0.55, from: 4.15 });
       for (const u of [0.985, 0.455]) verge(k, LOW, u);
       // Birds and flowers along the wings.
       const wing: Ridge = { half: 8.7, y: LOW.y - 0.05, z: LOW.z, h: 0.72, lift: 1.5, reach: 0.55 };
@@ -321,7 +321,7 @@ export const temple: Model = {
       k.at(0, 0.36, 1.06, () => k.turn(14, 0, 0, () => {
         k.box(3.1, 1.12, 0.14, { m: "gold", b: 0.05 });
         k.at(0, 0.1, 0.05, () => k.box(2.86, 0.92, 0.12, { m: "plaque", b: 0.01 }));
-        k.at(0, 0.56, 0.13, () => script(k, "大同宮", 0.72, "letters", { gap: 1.22 }));
+        k.at(0, 0.56, 0.13, () => script(k, "太子宮", 0.72, "letters", { gap: 1.22 }));
         k.pair(() => k.at(1.55, 1.0, 0.05, () => posy(k, 0.16, "coral")));
       }));
     });

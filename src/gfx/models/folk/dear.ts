@@ -19,9 +19,9 @@ const curl = Array.from({ length: 6 }, (_, i): V2 => [Math.sin((i / 5) * Math.PI
 // ---- what lovers have ----
 
 /** A heart as plump as a cushion, standing on its tip and a little wider than one. */
-function heart(k: Kit) {
+export function heart(k: Kit, m = "heart", seg = 12) {
   const half: V2[] = [[0, 0], [0.11, 0.08], [0.235, 0.27], [0.315, 0.47], [0.325, 0.62], [0.27, 0.79], [0.15, 0.9], [0, 0.94]];
-  k.scale(1, 1, 0.76, () => k.pair(() => k.turn(0, 0, -25, () => k.lathe(half, 12, { m: "heart" }))));
+  k.scale(1, 1, 0.76, () => k.pair(() => k.turn(0, 0, -25, () => k.lathe(half, seg, { m }))));
 }
 /** A balloon tied on behind, where no arm gets into its way, floating over one shoulder. */
 function balloon(k: Kit, s: 1 | -1) {

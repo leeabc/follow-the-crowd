@@ -6,9 +6,9 @@ import { aim, arc, bulbs, lath, paints, script } from "./street.ts";
 /** Half the width of a stall, its counter, and where the awning hangs from and ends. Seen from above, the front half of the counter stays in the open. */
 const X = 1.45, TOP = 0.78, BACK = -0.75, EAVE = 0.42, HIGH = 2.45, LOW = 2.08;
 
-interface Dress { a: string; b: string; cloth: string; sign: string; ink: string }
+export interface Dress { a: string; b: string; cloth: string; sign: string; ink: string }
 /** Cart, posts, awning with scalloped edge and bulbs, and the sign on a board above it. */
-function stall(k: Kit, text: string, o: Dress) {
+export function stall(k: Kit, text: string, o: Dress) {
   k.box(2 * X, 0.1, 1.7, { m: "timber", b: 0.02 });
   k.at(0, 0.1, 0.12, () => {
     k.box(2 * X - 0.16, TOP - 0.18, 1.26, { m: "timber", b: 0.02 });
@@ -35,12 +35,12 @@ function stall(k: Kit, text: string, o: Dress) {
   }));
 }
 /** Many of one thing on a tray that leans towards the buyer, in rows from the front. */
-const tray = (k: Kit, w: number, d: number, nx: number, nz: number, m: string, f: (i: number, j: number) => void) => k.turn(13, 0, 0, () => {
+export const tray = (k: Kit, w: number, d: number, nx: number, nz: number, m: string, f: (i: number, j: number) => void) => k.turn(13, 0, 0, () => {
   k.box(w, 0.05, d, { m, b: 0.01 });
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) k.at((-w / 2) + (w * (i + 0.5)) / nx, 0.05, d / 2 - (d * (j + 0.5)) / nz, () => f(i, j));
 });
 /** Candied fruit on a stick, from its foot up. */
-function skewer(k: Kit, n: number, r: number, m: string, seg = 7) {
+export function skewer(k: Kit, n: number, r: number, m: string, seg = 7) {
   k.tube([[0, 0, 0], [0, r * 1.2 + n * r * 1.7, 0]], r * 0.16, { m: "bamboo", sides: 4 });
   for (let i = 0; i < n; i++) k.at(0, r * 0.9 + i * r * 1.72, 0, () => k.ball(r, seg, { m }));
 }

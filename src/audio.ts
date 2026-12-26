@@ -1,6 +1,6 @@
 /** All sound is synthesised, so the game ships without audio files. */
 
-import type { Cup, Kind, TroubleId } from "./content.ts";
+import type { Cup, GodId, Kind, TroubleId } from "./content.ts";
 
 export type Mood = "title" | "night" | "choose" | "ask" | "end" | "off";
 
@@ -16,7 +16,10 @@ let curtains: readonly Curtain[];
 let heart = 0;
 /** Seats for cues that happen on one side of the square, or run across it. */
 let left: AudioNode, right: AudioNode;
-let murmur: Murmur;
+/** Those who neither dance nor play: hawkers, passers-by, somebody else's firecrackers. */
+let fair: Fair;
+/** All that steps back when a cue needs the square to itself. */
+let modest: readonly GainNode[];
 let wantSfx = true, wantMusic = true, hidden = false;
 /** Browsers allow sound only once the player has touched something. */
 let allowed = false;
@@ -65,7 +68,8 @@ export function prepareAudio(): void {
   left = seat(ctx, -0.65, sfxBus.dry);
   right = seat(ctx, 0.65, sfxBus.dry);
   cues = new Desk(ctx, sfxBus.dry, sfxBus.wet);
-  murmur = new Murmur(ctx);
+  fair = new Fair(ctx);
+  modest = [stage.dry, stage.wet, fair.out.dry, fair.out.wet];
 
   setVolumes(wantSfx, wantMusic);
   setInterval(schedule, 60);
@@ -84,6 +88,7 @@ export function setVolumes(sfx: boolean, music: boolean): void {
   const t = ctx.currentTime;
   for (const g of [sfxBus.dry, sfxBus.wet]) g.gain.setTargetAtTime(sfx ? SFX_LEVEL : 0, t, 0.02);
   for (const g of [musicBus.dry, musicBus.wet]) g.gain.setTargetAtTime(music ? MUSIC_LEVEL : 0, t, 0.1);
+  settle();
   retune();
 }
 
@@ -115,6 +120,7 @@ function draw(shut: boolean, t: number) {
     veil.frequency.setTargetAtTime(shut ? [260, 520][i]! : OPEN, t, shut ? 0.05 : 0.02);
     gain.gain.setTargetAtTime(shut ? [0.3, 0.5][i]! : 1, t, shut ? 0.05 : 0.015);
   });
+  for (const g of [fair.out.dry, fair.out.wet]) g.gain.setTargetAtTime(shut ? 0.3 : 1, t, 0.08);
 }
 
 function seat(ctx: AudioContext, pan: number, to: AudioNode) {
@@ -167,7 +173,8 @@ interface Sample { buf: AudioBuffer; f: number; loop?: number }
 type Kit = Record<
   | "lute" | "chime" | "bell" | "gong" | "cymbal" | "block" | "wood" | "drum" | "kick" | "bass" | "hollow" | "hat" | "clap" | "claps" | "applause"
   | "suona" | "saw" | "pipe" | "choir" | "hey" | "gang" | "woo" | "wow" | "aww" | "squeal" | "grumble" | "hailer" | "meow" | "bark" | "roar" | "babble"
-  | "boom" | "slab" | "cracker" | "crackle" | "jingle" | "rattle" | "coin" | "paper", Sample>;
+  | "boom" | "slab" | "cracker" | "crackle" | "jingle" | "rattle" | "coin" | "paper"
+  | "pipa" | "zither" | "flute" | "fiddle" | "surf" | "frog" | "cricket" | "hawker" | "vendor", Sample>;
 type Mode = readonly [ratio: number, amp: number, decay: number];
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
@@ -300,22 +307,22 @@ function makeKit(ctx: AudioContext): Kit {
   });
 
   /**
-   * The suona: a double reed on a cone, rich in the partials just above the note. It is blown straight at first and starts to shake after a third of a second;
-   * the held part is four whole shakes and a whole number of cycles, so there is no seam to hear.
+   * Whatever is blown or bowed. It speaks straight at first and starts to shake after a third of a second; the held part is four whole shakes
+   * and a whole number of cycles, so there is no seam to hear. `air` is the breath in the note, or the hair of the bow.
    */
-  const reed = (f: number): Sample => {
+  const sung = (f: number, partials: readonly number[], air: number, depth: number): Sample => {
     const table = new Float32Array(2049), start = 0.36;
-    [0.62, 0.95, 1, 0.8, 0.52, 0.33, 0.2, 0.11, 0.06, 0.035].forEach((amp, i) => addSine(table, (i + 1) / 2048, amp, i * 1.9));
+    partials.forEach((amp, i) => addSine(table, (i + 1) / 2048, amp, i * 1.9));
     let loop = 0;
     const from = Math.round(start * ctx.sampleRate), held = Math.round((4 / 5.4) * ctx.sampleRate), cycles = Math.round((f * held) / ctx.sampleRate);
     const buf = buffer(ctx, (from + held) / ctx.sampleRate, (out) => {
       let phase = 0, breath = 0;
       for (let i = 0; i < out.length; i++) {
         const shake = Math.min(1, Math.max(0, i / from - 0.35) / 0.65) * Math.sin((2 * Math.PI * 4 * (i - from)) / held);
-        phase += (cycles / held) * (1 + 0.011 * shake - 0.05 * Math.exp(-i / (0.012 * ctx.sampleRate)));
+        phase += (cycles / held) * (1 + depth * shake - 0.05 * Math.exp(-i / (0.012 * ctx.sampleRate)));
         breath += 0.3 * (Math.random() * 2 - 1 - breath);
         const p = (phase % 1) * 2048, j = Math.floor(p);
-        out[i] = (table[j]! + (p - j) * (table[j + 1]! - table[j]!)) * (1 + 0.12 * shake) + breath * (0.05 + 0.5 * Math.exp(-i / (0.014 * ctx.sampleRate)));
+        out[i] = (table[j]! + (p - j) * (table[j + 1]! - table[j]!)) * (1 + 0.12 * shake) + air * breath * (1 + 10 * Math.exp(-i / (0.014 * ctx.sampleRate)));
       }
       loop = from / ctx.sampleRate;
       normalise(out);
@@ -370,11 +377,11 @@ function makeKit(ctx: AudioContext): Kit {
     }),
   });
 
-  const lute = struck(330, Array.from({ length: 34 }, (_, i): Mode => {
-    // Two strings to every course, never quite the same, plucked near the bridge of a short round body.
+  /** Two strings that are never quite the same, plucked at `where` along their length; they ring for `long` seconds, and the nail is heard as much as `nail`. */
+  const string = (f: number, where: number, long: number, dark: number, nail: number): Sample => struck(f, Array.from({ length: 34 }, (_, i): Mode => {
     const k = (i >> 1) + 1;
-    return [(i & 1 ? 1.0017 : 1) * k * Math.sqrt(1 + 0.00022 * k * k), (Math.sin(k * Math.PI * 0.19) / k ** 0.92) * (i & 1 ? 0.7 : 1), 1.5 / (1 + 0.22 * k)];
-  }).concat([[0.62, 0.3, 0.1], [1.41, 0.22, 0.07]]), 0.16, 0.007);
+    return [(i & 1 ? 1.0017 : 1) * k * Math.sqrt(1 + 0.00022 * k * k), (Math.sin(k * Math.PI * where) / k ** dark) * (i & 1 ? 0.7 : 1), long / (1 + 0.22 * k)];
+  }).concat([[0.62, 0.3, 0.1], [1.41, 0.22, 0.07]]), nail, 0.007);
   const clang = Array.from({ length: 30 }, (_, i): Mode => [1 + i * 0.31 + Math.random() * 0.24, 0.35 + 0.65 * Math.random(), 0.75 / (1 + 0.05 * i)]);
   /** Takes the glare off a sample. */
   const dull = (what: Sample, open: number): Sample => {
@@ -407,6 +414,17 @@ function makeKit(ctx: AudioContext): Kit {
     return speak(own, 2.4, 0.6, [...line, [2.4, own, 0, 0, "mm"]]);
   });
 
+  /** Two that live in the rice field behind the temple. */
+  const throat = (f: number, seconds: number, knocks: number, open: (t: number) => number): Sample => ({
+    f,
+    buf: buffer(ctx, seconds, (out, rate) => {
+      for (let i = 0; i < out.length; i++) {
+        const t = i / rate;
+        out[i] = Math.sin(2 * Math.PI * f * t) * Math.sin(Math.PI * knocks * t) ** 6 * open(t / seconds);
+      }
+      normalise(out);
+    }, 1, VOICE_RATE),
+  });
   const loud = speak(210, 0.62, 0.8, [[0, 170, 0, 0.3, "oo"], [0.05, 205, 1, 0.1, "eh"], [0.2, 235, 1, 0.08, "eh"], [0.42, 215, 1, 0.08, "ee"], [0.6, 160, 0, 0.05, "ee"]]);
   const horn = loud.buf.getChannelData(0);
   for (let i = 0, low = 0, soft = 0; i < horn.length; i++) {
@@ -419,7 +437,23 @@ function makeKit(ctx: AudioContext): Kit {
   /** Forty people clapping, each at a pace of their own. */
   const pace = Array.from({ length: 40 }, () => [Math.random(), 0.21 + 0.09 * Math.random()] as const);
   return {
-    lute, block, coin, hey, woo,
+    block, coin, hey, woo,
+    /** The moon lute: a short round body, played near the bridge. */
+    lute: string(330, 0.19, 1.5, 0.92, 0.16),
+    /** Held upright and played with five false nails. */
+    pipa: string(440, 0.11, 1.3, 0.78, 0.34),
+    /** A river of strings; every one of them is let ring. */
+    zither: string(330, 0.13, 3.2, 1.05, 0.12),
+    /** The bamboo flute that is blown from its end, half note and half breath. */
+    flute: sung(440, [1, 0.5, 0.32, 0.12, 0.08, 0.03], 0.22, 0.008),
+    /** Half a coconut with two strings and a bow. */
+    fiddle: sung(440, [0.7, 0.85, 1, 0.5, 0.62, 0.3, 0.26, 0.12, 0.09, 0.05], 0.09, 0.013),
+    frog: throat(540, 0.26, 38, (t) => Math.sin(Math.PI * t) ** 0.6),
+    cricket: throat(3900, 0.3, 32, (t) => Math.sin(Math.PI * t)),
+    hawker: speak(260, 1.4, 0.85, [[0, 225, 0, 0.2, "mm"], [0.08, 250, 0.9, 0.1, "ah"], [0.26, 300, 0.9, 0.08, "ee"], [0.42, 340, 1, 0.08, "oh"], [1.05, 328, 0.8, 0.08, "oh"], [1.38, 240, 0, 0.06, "oo"]]),
+    vendor: speak(350, 1.1, 0.85, [[0, 350, 0, 0.2, "oh"], [0.06, 385, 1, 0.1, "oh"], [0.24, 380, 0.5, 0.08, "mm"], [0.34, 440, 1, 0.08, "ah"], [0.8, 400, 0.8, 0.08, "ah"], [1.08, 300, 0, 0.06, "eh"]]),
+    /** The sea, from as far away as the harbour. */
+    surf: { f: 1, loop: 0, buf: noise },
     /** The note of the wave: a wooden bar with a little bronze in it. */
     chime: struck(587, [[1, 1, 1], [1.003, 0.3, 0.85], [2, 0.16, 0.5], [3.01, 0.13, 0.3], [4.02, 0.13, 0.17], [6.4, 0.05, 0.06]], 0.09, 0.006),
     /** Bronze, with its minor third held back so that it can sit in a major chord. */
@@ -454,7 +488,8 @@ function makeKit(ctx: AudioContext): Kit {
       const [from, each] = pace[n % 40]!;
       return ((from + each * Math.floor(n / 40) * jitter(0.03)) % 3) / 3;
     }, true),
-    suona: reed(440),
+    /** A double reed on a cone, rich in the partials just above the note. */
+    suona: sung(440, [0.62, 0.95, 1, 0.8, 0.52, 0.33, 0.2, 0.11, 0.06, 0.035], 0.05, 0.011),
     saw: wall(220),
     pipe: blown(880, [[1, 1], [2, 0.07], [3, 0.03], [1.005, 0.05], [0.994, 0.05]]),
     choir: scatter([ah], 0.52, 8, 0.988, 1.013, () => 0.04 * Math.random()),
@@ -480,26 +515,44 @@ function makeKit(ctx: AudioContext): Kit {
 
 // ---- notes ----
 
-/** Five notes to the octave: whatever is played on top of whatever, nothing rubs. */
-const PENTA = [0, 2, 4, 7, 9] as const;
+/** A bass note in semitones, and three steps of the scale above it. */
+interface Chord { bass: number; tones: readonly [number, number, number] }
+/** Five notes to the octave: whatever is played on top of whatever, nothing rubs. And the chords that can be made of them, by the numbers musicians call them. */
+interface Scale { steps: readonly [number, number, number, number, number]; chords: Record<string, Chord> }
+/** Bright: where most tunes of the island live. */
+const GONG: Scale = {
+  steps: [0, 2, 4, 7, 9],
+  chords: {
+    1: { bass: 0, tones: [0, 2, 3] }, 2: { bass: 2, tones: [0, 1, 3] }, 3: { bass: -8, tones: [1, 2, 3] },
+    4: { bass: -7, tones: [0, 3, 4] }, 5: { bass: -5, tones: [1, 3, 4] }, 6: { bass: -3, tones: [0, 2, 4] },
+  },
+};
+/** Neither glad nor sad but upright: it has no third at all, and a seventh like a raised blade. */
+const SHANG: Scale = {
+  steps: [0, 2, 5, 7, 10],
+  chords: {
+    1: { bass: 0, tones: [0, 1, 3] }, 2: { bass: 2, tones: [0, 1, 2] },
+    4: { bass: -7, tones: [0, 2, 3] }, 5: { bass: -5, tones: [1, 3, 4] }, 6: { bass: -2, tones: [1, 2, 4] },
+  },
+};
+/** Dark, but with one eyebrow up. */
+const YU: Scale = {
+  steps: [0, 3, 5, 7, 10],
+  chords: {
+    1: { bass: 0, tones: [0, 1, 3] }, 2: { bass: -2, tones: [0, 2, 4] },
+    4: { bass: -7, tones: [0, 1, 2] }, 5: { bass: -5, tones: [2, 3, 4] }, 6: { bass: -4, tones: [0, 1, 3] },
+  },
+};
+/** The one the music is in at the moment. */
+let scale = GONG;
 const mod = (a: number, n: number) => ((a % n) + n) % n;
 
 /** Semitones of a step of the scale above the tonic. */
-const semi = (step: number) => 12 * Math.floor(step / 5) + PENTA[mod(step, 5)]!;
+const semi = (step: number) => 12 * Math.floor(step / 5) + scale.steps[mod(step, 5)]!;
 /** Frequency of so many semitones above the tonic, which is G below middle C or higher, depending on the night. */
 const tuned = (semis: number, k = key) => 440 * 2 ** ((55 + k + semis - 69) / 12);
 const hz = (step: number, k = key) => tuned(semi(step), k);
 
-/** A bass note in semitones, and three steps of the scale above it. */
-interface Chord { bass: number; tones: readonly [number, number, number] }
-const CHORDS: Record<string, Chord> = {
-  1: { bass: 0, tones: [0, 2, 3] },
-  2: { bass: 2, tones: [0, 1, 3] },
-  4: { bass: -7, tones: [0, 3, 4] },
-  5: { bass: -5, tones: [1, 3, 4] },
-  6: { bass: -3, tones: [0, 2, 4] },
-};
-const HOME = CHORDS[1]!;
 /** The n-th note of a chord, counted upwards through the octaves as steps of the scale. */
 const toneOf = (chord: Chord, n: number) => 5 * Math.floor(n / 3) + chord.tones[mod(n, 3)]!;
 /** The highest note of a chord below a step. */
@@ -573,7 +626,7 @@ class Desk {
   /** Voices started or scheduled that have not ended yet. */
   live = 0;
   /** The harmony that the current cue has to fit into. */
-  chord = HOME;
+  chord = scale.chords[1]!;
   constructor(readonly ctx: AudioContext, readonly dry: AudioNode, readonly wet: AudioNode) {}
 
   /** Started head -> filter (if any) -> envelope -> dry, and the square through a send. */
@@ -681,20 +734,20 @@ const LEAD = 0.022;
 const cue = <A extends unknown[]>(play: (d: Desk, ...args: A) => void, room = ROOM) => {
   let last = 0, load = 0;
   return (...args: A): void => {
-    if (!ctx || !allowed || !wantSfx || hidden || cues.live + (layer?.live ?? 0) > room) return;
+    if (!ctx || !allowed || !wantSfx || hidden || cues.live + (layer?.live ?? 0) + fair.live > room) return;
     const t = ctx.currentTime;
     load = load * Math.exp((last - t) / 0.25) + 1;
     last = t;
     cues.level = 1 / Math.sqrt(load);
     cues.t = t + 0.003; // a block of headroom, so that attacks are not cut in half
-    cues.chord = layer?.chordAt(t) ?? HOME;
+    cues.chord = layer?.chordAt(t) ?? scale.chords[1]!;
     play(cues, ...args);
   };
 };
 
-/** Pushes the music down to `depth` for some seconds. */
+/** Pushes the music, and the fair with it, down to `depth` for some seconds. */
 function duck(d: Desk, depth: number, seconds: number, back = 0.4) {
-  for (const g of [stage.dry, stage.wet]) {
+  for (const g of modest) {
     g.gain.cancelScheduledValues(d.t);
     g.gain.setTargetAtTime(depth, d.t, 0.05);
     g.gain.setTargetAtTime(1, d.t + seconds, back);
@@ -980,7 +1033,7 @@ export const sfx = {
   drop: cue((d) => {
     const hush = 0.9, go = 0.98;
     d.level = 1;
-    for (const g of [stage.dry, stage.wet]) {
+    for (const g of modest) {
       g.gain.cancelScheduledValues(d.t);
       g.gain.setTargetAtTime(0.4, d.t, 0.3);
       g.gain.setTargetAtTime(0.35, d.t + go, 0.01);
@@ -1066,6 +1119,8 @@ export const sfx = {
     if (slow || n % 2 === 0) slap(d, 0.004, 0.12 + 0.3 * many, side);
     if (who > 5 && (slow || n % 2 === 0)) d.strike(kit.claps, { at: 0.005, len: 0.15, vol: 0.34 * many, send: 0.3 });
     if (n % 2 || (slow && who > 11)) d.strike(kit.drum, { f: 92 + 26 * far, len: 0.24, vol: 0.16 + 0.24 * many + 0.12 * far, send: 0.15 });
+    // Later than anyone thought it could go, the whole street leans into the note from below. It gets wider, never higher.
+    if (n > 24) d.strike(kit.saw, { f: hz(under(d.chord, round - 7)), len: 0.8 * ring, vol: 0.2 + 0.16 * clamp((n - 24) / 50, 0, 1), rise: 0.006, hold: 0.06, cut: 900 + 1500 * clamp((n - 24) / 50, 0, 1), cutTo: 400, send: 0.3 });
   }, WAVE_ROOM),
 
   /** Every fifth beat of one wave, each greater than the one before. */
@@ -1080,6 +1135,8 @@ export const sfx = {
     if (at > 1) d.stack(kit.saw, d.tones(3, 3), { len: 0.5 + 0.7 * k, vol: 0.2 + 0.2 * k, rise: 0.01, hold: 0.1 + 0.2 * k, send: 0.5, cut: 1600 + 1800 * k, cutTo: 500 });
     if (at > 2) d.strike(kit.cymbal, { len: 0.7, vol: 0.12 + 0.06 * k, send: 0.5 });
     if (at > 3) rocket(d, 0.12, 0.35 + 0.4 * k, at % 2 ? left : right);
+    // Beyond forty there is no louder, only higher and lower by turns.
+    if (n > 40) d.roll(kit.suona, d.tones(3 + (Math.round(n / 5) % 4), 2), 0.09, { len: 0.3, vol: 0.17, rise: 0.01, hold: 0.16, send: 0.5 });
   }, MILE_ROOM),
 
   /** One of the cells at somebody's feet lights up. */
@@ -1160,6 +1217,62 @@ export const sfx = {
     d.strike(kit.applause, { at: 0.5, len: 2.4, vol: 0.5, rise: 0.4, hold: 1.1, send: 0.3 });
     [4, 10, 14].forEach((at, i) => rocket(d, at * step, 1, i % 2 ? right : left));
   }, WAVE_ROOM),
+
+  /** The fair grows: something rolls or marches in from one side. Several may come at once, so none of them pushes. */
+  arrive: cue((d, kind: "cart" | "band" | "float" | "giant") => {
+    const [far, near] = Math.random() < 0.5 ? [left, right] : [right, left];
+    switch (kind) {
+      case "cart":
+        for (let i = 0; i < 5; i++) d.strike(kit.wood, { f: (i % 2 ? 210 : 245) * jitter(0.05), at: 0.12 * i, len: 0.09, vol: 0.24 + 0.07 * i, send: 0.2, into: i < 3 ? far : undefined });
+        d.strike(kit.rattle, { f: 380, len: 0.65, vol: 0.3, rise: 0.3, hold: 0.45, cut: 1500, into: far });
+        for (const at of [0.42, 0.6]) d.strike(kit.bell, { f: hz(12), at, len: 0.6, vol: 0.2, send: 0.5 });
+        break;
+      case "band":
+        [0, 0.12, 0.24, 0.42].forEach((at, i) => d.strike(kit.gong, { f: i % 2 ? 620 : 470, to: i % 2 ? 660 : 500, at, len: 0.5, vol: 0.16 + 0.04 * i, send: 0.4, into: i < 2 ? far : undefined }));
+        for (const at of [0.12, 0.42]) d.strike(kit.cymbal, { at, len: 0.25, vol: 0.16, send: 0.4, into: far });
+        for (const at of [0, 0.24, 0.42]) d.strike(kit.drum, { f: 120, at, len: 0.25, vol: 0.3, send: 0.3 });
+        break;
+      case "float":
+        d.stack(kit.saw, d.tones(2, 3), { len: 0.75, vol: 0.24, rise: 0.03, hold: 0.3, cut: 500, cutTo: 3000, over: 0.3, send: 0.5, into: far });
+        d.roll(kit.chime, d.tones(7, 6), 0.045, { at: 0.1, len: 0.45, vol: 0.12, send: 0.7, into: near });
+        break;
+      case "giant":
+        for (const at of [0, 0.46]) {
+          d.strike(kit.boom, { f: at ? 46 : 42, at, len: 0.42, vol: 0.26, into: at ? undefined : far });
+          d.strike(kit.drum, { f: 66, at, len: 0.4, vol: 0.3, send: 0.6, into: at ? undefined : far });
+          d.strike(kit.jingle, { f: 1500, at: at + 0.05, len: 0.35, vol: 0.14, send: 0.4, into: at ? near : far });
+        }
+    }
+  }, MILE_ROOM),
+  /** Three shots to clear the road, and the god sets out for the next temple. */
+  depart: cue((d) => {
+    const call = 0.86, up = 1.22, home = 2.5;
+    d.level = 1;
+    duck(d, 0.22, 2.2, 0.6);
+    [left, right, undefined].forEach((into, i) => {
+      d.strike(kit.boom, { f: 62 - 5 * i, at: 0.27 * i, len: 0.4, vol: 0.55 + 0.1 * i, into });
+      d.strike(kit.cracker, { f: 105, at: 0.27 * i, len: 0.22, vol: 0.9, send: 1.1, into });
+    });
+    const low = hz(toneOf(d.chord, 3)), high = hz(toneOf(d.chord, 5));
+    d.strike(kit.suona, { f: low * 0.94, to: low, over: 0.06, at: call, len: up - call + 0.08, vol: 0.28, rise: 0.02, hold: up - call, send: 0.8 });
+    d.strike(kit.suona, { f: low, to: high, over: 0.07, at: up, len: home - up, vol: 0.32, rise: 0.015, hold: 0.9, send: 0.8 });
+    d.strike(kit.suona, { f: hz(toneOf(d.chord, 4)), at: up, len: home - up, vol: 0.16, rise: 0.03, hold: 0.85, send: 0.8, into: right });
+    [call, up, 1.58, 1.76, 1.94].forEach((at, i) => {
+      d.strike(kit.gong, { f: i % 2 ? 400 : 300, to: i % 2 ? 425 : 315, at, len: i < 4 ? 0.6 : 0.9, vol: 0.26, send: 0.6 });
+      d.strike(kit.drum, { f: 88, at, len: 0.4, vol: 0.5, send: 0.4 });
+    });
+    d.strike(kit.cymbal, { at: 1.94, len: 0.6, vol: 0.24, send: 0.6 });
+  }, MILE_ROOM),
+  /** A god is chosen, or chooses you. */
+  bless: cue((d) => {
+    duck(d, 0.5, 0.9, 0.6);
+    d.level = 1;
+    d.strike(kit.bell, { f: hz(toneOf(d.chord, 0)), len: 2.4, vol: 0.42, send: 0.8 });
+    d.strike(kit.bell, { f: hz(toneOf(d.chord, 3)), at: 0.03, len: 1.9, vol: 0.22, send: 0.9 });
+    d.stack(kit.saw, d.tones(0, 4), { len: 1.6, vol: 0.24, rise: 0.25, hold: 0.6, cut: 500, cutTo: 1600, send: 0.8 });
+    d.roll(kit.chime, d.tones(5, 7), 0.06, { at: 0.12, len: 0.9, vol: 0.13, send: 1 });
+    d.strike(kit.jingle, { f: 2300, at: 0.2, len: 0.4, vol: 0.1, send: 0.9 });
+  }, GREAT_ROOM),
 
   /** Shutter, and the flash that has to load again. */
   press: cue((d) => {
@@ -1293,12 +1406,12 @@ export const sfx = {
     [...CALL[6]!, ...CALL[7]!.map(([at, s, len]) => [at + 16, s, len] as const)].forEach(([at, s, len]) => {
       const last = at === 20, long = last ? 3 : len * step;
       d.strike(kit.suona, { f: hz(s) * 0.96, to: hz(s), over: 0.035, at: at * step, len: long + 0.12, vol: 0.24, rise: 0.012, hold: long * 0.8, send: 0.6 });
-      d.strike(kit.suona, { f: hz(under(last ? HOME : CHORDS[at < 8 ? 4 : 5]!, s)), at: at * step + 0.008, len: long + 0.1, vol: 0.13, rise: 0.015, hold: long * 0.8, send: 0.6, into: right });
+      d.strike(kit.suona, { f: hz(under(scale.chords[last ? 1 : at < 8 ? 4 : 5]!, s)), at: at * step + 0.008, len: long + 0.1, vol: 0.13, rise: 0.015, hold: long * 0.8, send: 0.6, into: right });
       d.strike(kit.lute, { f: hz(s - 5), at: at * step, len: 0.9, vol: 0.2, send: 0.4 });
     });
     for (const [at, chord] of [[0, 4], [8, 5], [16, 5]] as const) {
-      d.stack(kit.saw, [0, 1, 2].map((n) => toneOf(CHORDS[chord]!, n)), { at: at * step, len: 8 * step, vol: 0.4, rise: 0.02, hold: 5 * step, cut: 1500, cutTo: 2400, send: 0.5 });
-      d.strike(kit.bass, { f: tuned(CHORDS[chord]!.bass - 12), at: at * step, len: 0.8, vol: 0.55 });
+      d.stack(kit.saw, [0, 1, 2].map((n) => toneOf(scale.chords[chord]!, n)), { at: at * step, len: 8 * step, vol: 0.4, rise: 0.02, hold: 5 * step, cut: 1500, cutTo: 2400, send: 0.5 });
+      d.strike(kit.bass, { f: tuned(scale.chords[chord]!.bass - 12), at: at * step, len: 0.8, vol: 0.55 });
     }
     for (let i = 0; i < 5; i++) d.strike(kit.kick, { at: i * 4 * step, len: 0.35, vol: 0.6 });
     d.stack(kit.saw, [-5, 0, 2, 3, 5, 7], { at: home, len: 4, vol: 0.75, rise: 0.02, hold: 1.8, cut: 3000, cutTo: 800, send: 0.8 });
@@ -1479,6 +1592,8 @@ interface Player {
   tuned?: boolean;
   /** Seconds a held note takes to speak. Players without it are struck. */
   rise?: number;
+  /** Semitones by which this one plays lower than written. */
+  low?: number;
   /** Lowpass, and where it moves to. */
   cut?: readonly [from: number, to: number];
   /** Seconds by which a human hand may be late. */
@@ -1514,8 +1629,11 @@ const PARTS = {
   gang: { what: "gang", stem: "gang", vol: 0.3, ring: 0.5 },
   foe: { what: "hollow", stem: "foe", vol: 0.27, ring: 0.34, tuned: true },
   snarl: { what: "saw", stem: "foe", vol: 0.15, ring: 0.3, tuned: true, rise: 0.05, cut: [700, 220] },
+  /** Only where there is a coast. */
+  surf: { what: "surf", stem: "pad", vol: 0.3, ring: 1.4, rise: 1.5, cut: [220, 1100] },
 } as const satisfies Record<string, Player>;
 type Part = keyof typeof PARTS;
+type Band = Record<Part, Player>;
 
 interface Note {
   /** Sixteenths after the start of the bar. */
@@ -1532,12 +1650,14 @@ interface Note {
 
 /** What the next eight bars have in common. */
 interface Plan {
-  /** Two to the bar. */
+  /** The way through the harmony as it is written, */
+  road: string;
+  /** and as it is played: two chords to the bar. */
   chords: readonly Chord[];
   tune: Tune;
   /** Whether the tune is heard in this round, where a mood does not play it all the time. */
   sung: boolean;
-  groove: (typeof GROOVES)[number];
+  groove: Groove;
   picks: string;
 }
 
@@ -1558,24 +1678,25 @@ const BAR = 16, BARS = 8;
 const pick = <T>(from: readonly T[]) => from[Math.floor(Math.random() * from.length)]!;
 const other = <T>(from: readonly T[], last: T | undefined) => pick(from.filter((x) => x !== last));
 /** "1 6 45" are three bars; the third changes in the middle. */
-const bars = (text: string) => text.split(" ").flatMap((bar) => [CHORDS[bar[0]!]!, CHORDS[bar.at(-1)!]!]);
+const bars = (road: string) => road.split(" ").flatMap((bar) => [scale.chords[bar[0]!]!, scale.chords[bar.at(-1)!]!]);
 
 /** The harmony that belongs to each tune, and others to wander over. */
-const CALL_CHORDS = bars("1 6 4 5 1 6 45 1"), ANSWER_CHORDS = bars("6 4 1 5 6 4 5 1"), RIDE_CHORDS = bars("6 4 1 5 6 4 5 6");
-const ROADS = [bars("1 1 6 6 4 4 2 5"), bars("6 6 4 4 1 1 5 5"), bars("4 5 6 6 4 5 1 1"), bars("1 4 6 5 1 4 25 1")] as const;
+const CALL_ROAD = "1 6 4 5 1 6 45 1", ANSWER_ROAD = "6 4 1 5 6 4 5 1", RIDE_ROAD = "6 4 1 5 6 4 5 6";
+const ROADS = ["1 1 6 6 4 4 2 5", "6 6 4 4 1 1 5 5", "4 5 6 6 4 5 1 1", "1 4 6 5 1 4 25 1"] as const;
 
 /** X is a blow, x half of one, and a comma hardly more than a touch. */
 const FORCE: Record<string, number> = { X: 1, x: 0.6, ",": 0.28 };
 const beats = (part: Part, line: string, vol = 1, up = 0): Note[] =>
   [...line].flatMap((c, at) => (FORCE[c] ? [{ at, part, up, vol: vol * FORCE[c]! * jitter(0.07) }] : []));
 
+interface Groove { drum: string; gong: string; cymbal: string; bass: string; hat: string; stab: string; block?: string }
 /** Four ways to ride, all of them on a kick that never argues. The bass sits between its beats; in it, 0 is the root, 1 the octave and 2 the fifth. */
-const GROOVES = [
+const GROOVES: readonly Groove[] = [
   { drum: "X..x..x.X..x..x.", gong: "x.......x.......", cymbal: "..X...X...X...X.", bass: "..0...0...0...01", hat: "..X...X...X...X.", stab: "X..X..X...X..X.." },
   { drum: "X..X..X.X..X.xxx", gong: "x.....x.....x...", cymbal: "..X...X...X..xX.", bass: "..00..00..00..12", hat: "..X...X...X..xX.", stab: "..X..X....X..X.." },
   { drum: "X.xxX.x.X.xxX.X.", gong: "x...x...x...x...", cymbal: "..X..xX...X..xX.", bass: "..0..00...0..02.", hat: "..X..,X...X..,X.", stab: "X.....X..X..X..." },
   { drum: "X..X..X.X..X.X.X", gong: "x..x..x.x.......", cymbal: "..X...X...X...X.", bass: ".000.000.000.012", hat: "..X...X.x.X...X.", stab: "..X...X...X...X." },
-] as const;
+];
 const FILL = "X.x.X.xxXxXxXXXX";
 /** What the suona throws in between while nobody lets it play the tune: a question and its answer, as chord notes. */
 const TAUNTS = ["........554.5.6.", "..5.4...665.4.3."] as const;
@@ -1598,17 +1719,201 @@ function wander(chords: readonly Chord[]): Tune {
   }));
 }
 
-/** The Prince's own music. Everything is always written down; which of it can be heard is up to the crowd. */
+// ---- six temples ----
+
+/** What a place does to the music that is played before it. */
+interface Shrine {
+  /** Semitones above G on the first night. */
+  key: number;
+  /** How fast its people walk, compared to the Prince. */
+  stride: number;
+  scale: Scale;
+  songs: readonly (readonly [tune: Tune, road: string])[];
+  grooves: readonly Groove[];
+  /** Who sits in for whom: the same notes, other hands. */
+  guests: Partial<Record<Part, Partial<Player>>>;
+  /** How much of the square answers, and after how many sixteenths, and how often it repeats itself. */
+  room: readonly [send: number, echo: number, again: number];
+  /** What is written into a bar besides. */
+  extra?(bar: number, chords: readonly Chord[]): Note[];
+  /** What can be heard from beyond the houses whenever the tune takes a breath, every fourth bar. */
+  beyond?(d: Desk): void;
+}
+
+/** Played by a hand instead of a breath: nothing is held. */
+const plucked = { rise: undefined, cut: undefined } as const;
+
+const SHRINES: Record<GodId, Shrine> = {
+  nezha: {
+    key: 0, stride: 1, scale: GONG, songs: [[RIDE, RIDE_ROAD], [CALL, CALL_ROAD], [RIDE, RIDE_ROAD], [ANSWER, ANSWER_ROAD]], grooves: GROOVES, guests: {}, room: [1, 3, 0.36],
+  },
+
+  /** She looks after those at sea. The tune comes and goes like water, and the pipa counts the waves. */
+  mazu: {
+    key: -2, stride: 0.95, scale: GONG, room: [1.9, 3, 0.46],
+    songs: [
+      [[
+        [[0, 5, 6], [6, 6, 2], [8, 8, 8]], [[0, 9, 6], [6, 8, 2], [8, 8, 4], [12, 6, 4]], [[0, 7, 6], [6, 8, 2], [8, 5, 8]], [[0, 6, 6], [6, 4, 2], [8, 6, 8]],
+        [[0, 9, 6], [6, 10, 2], [8, 7, 8]], [[0, 8, 6], [6, 9, 2], [8, 10, 8]], [[0, 9, 4], [4, 8, 4], [8, 6, 4], [12, 8, 4]], [[0, 5, 14]],
+      ], "1 4 1 5 6 4 5 1"],
+      [[
+        [[0, 7, 3], [3, 9, 3], [6, 7, 2], [8, 5, 4], [12, 7, 4]], [[0, 8, 6], [6, 7, 2], [8, 5, 8]], [[0, 8, 3], [3, 9, 3], [6, 10, 2], [8, 9, 4], [12, 8, 4]], [[0, 6, 12], [12, 8, 2], [14, 9, 2]],
+        [[0, 10, 6], [6, 9, 2], [8, 7, 8]], [[0, 8, 4], [4, 7, 4], [8, 5, 8]], [[0, 5, 3], [3, 6, 3], [6, 8, 2], [8, 9, 3], [11, 8, 3], [14, 6, 2]], [[0, 5, 14]],
+      ], "6 1 4 5 6 1 45 1"],
+    ],
+    grooves: [
+      { drum: "X.....x.X.....xx", gong: "x...............", cymbal: "......x.......x.", bass: "0.....0.0...2...", hat: "..x...X...x...X.", stab: "X.......x......." },
+      { drum: "X..x..x.X..x..x.", gong: "x.......x.......", cymbal: "..x...x...x...x.", bass: "..0...0...0...2.", hat: "..X...X...X...X.", stab: "X.....X.....X..." },
+    ],
+    guests: {
+      suona: { what: "flute", vol: 0.36, rise: 0.05, ring: 0.2 }, second: { what: "flute", vol: 0.15, rise: 0.08, ring: 0.2 }, riff: { what: "pipa", vol: 0.42, ring: 0.5, ...plucked },
+      pluck: { what: "pipa", vol: 0.68, ring: 0.5 }, lute: { what: "pipa", vol: 0.36 }, lead: { vol: 0.2, rise: 0.04, ring: 0.2, cut: [3000, 1700] }, stab: { vol: 0.17, ring: 0.4, cut: [1900, 500] },
+      pad: { vol: 0.15, rise: 0.6, ring: 0.9 }, bass: { ring: 0.6 }, kick: { vol: 0.68 }, gong: { low: 7, ring: 1.6 },
+    },
+    extra: (bar) => (bar % 2 ? [] : [{ at: 0, part: "surf", up: 0, vol: 1, len: 24 }]),
+    /** A ship's bell, two strokes. */
+    beyond(d) {
+      for (const at of [0, 0.42]) d.strike(kit.bell, { f: hz(8), at, len: 2, vol: 0.32, cut: 1500, send: 1.6, into: left });
+    },
+  },
+
+  /** The general. Every foot comes down at the same time, and the suona does not ask. */
+  guan: {
+    key: -5, stride: 1.04, scale: SHANG, room: [1.3, 4, 0.3],
+    songs: [
+      [[
+        [[0, 5, 3], [3, 5, 1], [4, 8, 4], [8, 8, 2], [10, 9, 2], [12, 8, 4]], [[0, 7, 3], [3, 6, 1], [4, 5, 4], [8, 6, 2], [10, 7, 2], [12, 8, 4]],
+        [[0, 9, 3], [3, 9, 1], [4, 7, 4], [8, 6, 4], [12, 7, 4]], [[0, 8, 6], [6, 6, 2], [8, 8, 8]],
+        [[0, 10, 3], [3, 10, 1], [4, 8, 4], [8, 8, 2], [10, 9, 2], [12, 10, 4]], [[0, 9, 3], [3, 11, 3], [6, 9, 2], [8, 7, 4], [12, 6, 4]],
+        [[0, 8, 2], [2, 9, 2], [4, 8, 2], [6, 6, 2], [8, 4, 4], [12, 6, 4]], [[0, 5, 3], [3, 5, 1], [4, 5, 12]],
+      ], "1 1 6 5 1 6 5 1"],
+      [[
+        [[0, 11, 6], [6, 9, 2], [8, 7, 4], [12, 9, 4]], [[0, 8, 3], [3, 8, 1], [4, 10, 12]], [[0, 7, 3], [3, 8, 3], [6, 10, 2], [8, 8, 4], [12, 7, 4]], [[0, 6, 4], [4, 5, 12]],
+        [[0, 11, 6], [6, 9, 2], [8, 7, 4], [12, 11, 4]], [[0, 8, 3], [3, 9, 3], [6, 11, 2], [8, 9, 8]], [[0, 10, 2], [2, 8, 2], [4, 7, 2], [6, 8, 2], [8, 6, 2], [10, 8, 2], [12, 9, 4]], [[0, 10, 14]],
+      ], "6 1 4 1 6 5 45 1"],
+    ],
+    grooves: [
+      { drum: "X.X.X.XXX.X.XxXx", gong: "X.......X.......", cymbal: "....X.......X...", bass: "0.0.0.0.0.0.0.1.", hat: "..X...X...X...X.", stab: "X.....X.X......." },
+      { drum: "XxxXxxX.XxxXX.X.", gong: "X.....X.....X...", cymbal: "....X..x....X.xx", bass: "0..00..00..00.12", hat: "..X...X...X...X.", stab: "X..X..X.....X..." },
+    ],
+    guests: {
+      drum: { vol: 0.4, ring: 0.5, low: 3 }, kick: { vol: 0.8 }, gong: { vol: 0.42, low: 9, ring: 1.5 }, suona: { vol: 0.3 }, second: { vol: 0.2 }, riff: { vol: 0.28 },
+      lead: { vol: 0.22 }, stab: { vol: 0.24, ring: 0.3 }, pluck: { what: "pipa", ring: 0.3 }, lute: { what: "pipa" }, gang: { vol: 0.4, low: 3 },
+    },
+    /** A horn on the city wall. */
+    beyond(d) {
+      d.strike(kit.suona, { f: hz(0), to: hz(3), over: 0.3, len: 1.3, vol: 0.24, rise: 0.12, hold: 0.8, cut: 900, send: 1.6, into: right });
+    },
+  },
+
+  /** The old man of the fields, whose temple is as large as a cupboard. Nobody here is in a hurry, but everybody is on time. */
+  tudi: {
+    key: -1, stride: 0.92, scale: GONG, room: [0.55, 2, 0.2],
+    songs: [
+      [[
+        [[0, 8, 2], [2, 8, 1], [3, 7, 1], [4, 8, 2], [6, 5, 2], [8, 7, 3], [11, 6, 1], [12, 5, 4]], [[0, 6, 2], [2, 6, 1], [3, 7, 1], [4, 8, 2], [6, 6, 2], [8, 7, 8]],
+        [[0, 8, 2], [2, 9, 2], [4, 10, 2], [6, 9, 1], [7, 8, 1], [8, 9, 4], [12, 8, 4]], [[0, 6, 2], [2, 8, 2], [4, 6, 2], [6, 4, 2], [8, 6, 3]],
+        [[0, 8, 2], [2, 8, 1], [3, 7, 1], [4, 8, 2], [6, 5, 2], [8, 7, 3], [11, 6, 1], [12, 5, 4]], [[0, 9, 2], [2, 9, 1], [3, 10, 1], [4, 9, 2], [6, 8, 2], [8, 9, 4], [12, 5, 4]],
+        [[0, 6, 2], [2, 6, 1], [3, 8, 1], [4, 6, 2], [6, 4, 2], [8, 3, 4], [12, 4, 2], [14, 6, 2]], [[0, 5, 4], [4, 5, 2], [6, 5, 2]],
+      ], "1 1 4 5 1 4 5 1"],
+      [[
+        [[0, 7, 4], [4, 9, 4], [8, 7, 2], [10, 5, 2], [12, 7, 4]], [[0, 6, 4], [4, 8, 4], [8, 6, 8]], [[0, 7, 2], [2, 8, 2], [4, 7, 2], [6, 5, 2], [8, 3, 4], [12, 5, 4]], [[0, 7, 8]],
+        [[0, 9, 2], [2, 9, 2], [4, 8, 2], [6, 9, 2], [8, 10, 4], [12, 8, 4]], [[0, 8, 2], [2, 7, 2], [4, 5, 4], [8, 7, 8]], [[0, 6, 2], [2, 8, 2], [4, 6, 1], [5, 6, 1], [6, 4, 2], [8, 3, 8]], [[0, 5, 8]],
+      ], "6 5 1 1 4 1 5 1"],
+    ],
+    grooves: [
+      { drum: "x.....x...x.....", gong: "........x.......", cymbal: "............x...", bass: "0...2...0...2.1.", hat: "..X...X...X...X.", stab: "..X...X...X...X.", block: "x.xxx.x.x.xxx.x." },
+      { drum: "x..x....x..x..x.", gong: "x...............", cymbal: "......x.......x.", bass: "0.0.2...0.0.2.1.", hat: "..X..xX...X..xX.", stab: "..X.X.....X.X...", block: "x..xx.x.x..xx.xx" },
+    ],
+    guests: {
+      suona: { what: "fiddle", vol: 0.34, rise: 0.02, ring: 0.1 }, second: { what: "fiddle", vol: 0.15, rise: 0.03 }, riff: { what: "fiddle", vol: 0.3 }, lead: { what: "lute", vol: 0.5, ring: 0.6, ...plucked },
+      stab: { what: "hollow", vol: 0.24, ring: 0.26, ...plucked }, kick: { vol: 0.66 }, block: { vol: 1.1 }, gong: { vol: 0.3 }, bass: { ring: 0.32 },
+    },
+    /** Two frogs who do not agree, and everybody else in the field. */
+    beyond(d) {
+      [0, 0.34, 0.92].forEach((at, i) => d.strike(kit.frog, { f: i === 1 ? 640 : 500 * jitter(0.05), at, len: 0.26, vol: 0.4, hold: 0.2, send: 0.4, into: i === 1 ? right : left }));
+      for (let i = 0; i < 3; i++) d.strike(kit.cricket, { f: 3900 * jitter(0.03), at: 0.1 + 0.42 * i, len: 0.3, vol: 0.12, hold: 0.25, into: right });
+    },
+  },
+
+  /** The old man under the moon, with his red thread. It has been the same evening in this city since 1985. */
+  yue: {
+    key: 1, stride: 0.94, scale: GONG, room: [1.6, 3, 0.44],
+    songs: [
+      [[
+        [[0, 8, 3], [3, 9, 3], [6, 10, 6], [12, 9, 4]], [[0, 8, 6], [6, 6, 2], [8, 8, 8]], [[0, 7, 3], [3, 8, 3], [6, 7, 6], [12, 6, 4]], [[0, 5, 6], [6, 7, 2], [8, 9, 8]],
+        [[0, 10, 3], [3, 8, 3], [6, 6, 6], [12, 8, 4]], [[0, 9, 6], [6, 8, 2], [8, 6, 4], [12, 8, 4]], [[0, 7, 12], [12, 6, 2], [14, 5, 2]], [[0, 5, 14]],
+      ], "4 5 3 6 2 5 1 1"],
+      [[
+        [[0, 9, 2], [3, 9, 1], [4, 10, 2], [6, 9, 4], [12, 7, 4]], [[0, 8, 2], [3, 8, 1], [4, 9, 2], [6, 8, 4], [12, 6, 4]], [[0, 8, 2], [3, 8, 1], [4, 9, 2], [6, 10, 4], [12, 9, 4]], [[0, 8, 12], [12, 8, 2], [14, 9, 2]],
+        [[0, 10, 2], [3, 10, 1], [4, 11, 2], [6, 10, 4], [12, 9, 4]], [[0, 8, 3], [3, 7, 3], [6, 8, 6], [12, 7, 4]], [[0, 5, 3], [3, 8, 3], [6, 9, 6], [12, 10, 4]], [[0, 11, 6], [6, 9, 2], [8, 8, 8]],
+      ], "6 5 4 5 6 3 4 5"],
+    ],
+    grooves: [
+      { drum: "x.........x.....", gong: "x...............", cymbal: "..............x.", bass: "0..01.0.0..01.2.", hat: "x,X,x,X,x,X,x,X,", stab: "..X..X....X..X.." },
+      { drum: "x.......x.x.....", gong: "x...............", cymbal: "......x.......x.", bass: "0.01..0.0.01..21", hat: "x,X,x,Xxx,X,x,Xx", stab: "X..X....X..X..X." },
+    ],
+    guests: {
+      suona: { what: "zither", vol: 0.62, ring: 1.4, ...plucked }, second: { what: "flute", vol: 0.24, rise: 0.06, ring: 0.2 }, riff: { what: "chime", vol: 0.3, ring: 0.5, ...plucked }, pluck: { what: "zither", vol: 0.55, ring: 0.7 },
+      lute: { what: "zither", vol: 0.34, ring: 1.5 }, lead: { vol: 0.24, cut: [3800, 2000] }, stab: { what: "chime", vol: 0.3, ring: 0.5, ...plucked }, pad: { vol: 0.13 }, drum: { vol: 0.3 }, gong: { vol: 0.24, low: -5 }, kick: { vol: 0.7 },
+    },
+    /** Every fourth bar a hand runs over all the strings. */
+    extra: (bar, chords) => (bar % 4 === 3 ? Array.from({ length: 8 }, (_, i) => ({ at: 8 + i, part: "pluck", up: semi(chords[bar * 2 + 1]!.tones[0] + 3 + i), vol: 0.9 + 0.08 * i })) : []),
+    /** Wind in the little bells that people have hung up for each other. */
+    beyond: (d) => d.roll(kit.chime, [15, 13, 12, 10], 0.19, { len: 1.1, vol: 0.18, send: 1.6, into: right }),
+  },
+
+  /** The tall one and the short one are on patrol. They only want you to think that you have heard something. */
+  xie: {
+    key: -3, stride: 0.97, scale: YU, room: [1.5, 1.5, 0.4],
+    songs: [
+      [[
+        [[0, 5, 1], [2, 5, 1], [4, 6, 1], [6, 5, 1], [7, 3, 1], [8, 4, 1], [10, 5, 1]], [[0, 5, 1], [2, 5, 1], [4, 7, 1], [6, 6, 1], [7, 5, 1], [8, 6, 4]], [[0, 8, 1], [2, 8, 1], [4, 6, 1], [6, 8, 1], [7, 10, 1], [8, 8, 4]],
+        [[0, 7, 1], [2, 8, 1], [4, 9, 1], [6, 8, 1], [8, 7, 2], [10, 8, 1], [12, 4, 3]], [[0, 5, 1], [2, 5, 1], [4, 6, 1], [6, 5, 1], [7, 3, 1], [8, 4, 1], [10, 5, 1]], [[0, 8, 1], [2, 8, 1], [4, 9, 1], [6, 8, 1], [7, 6, 1], [8, 8, 4]],
+        [[0, 9, 2], [2, 7, 1], [4, 9, 1], [6, 10, 1], [7, 9, 1], [8, 7, 2], [10, 5, 1], [12, 4, 2]], [[0, 5, 1], [2, 5, 1], [4, 5, 1], [7, 3, 1], [8, 5, 4]],
+      ], "1 1 6 5 1 1 2 1"],
+      [[
+        [[0, 10, 3], [3, 8, 3], [6, 6, 2], [8, 8, 8]], [[0, 7, 3], [3, 6, 3], [6, 5, 2], [8, 7, 8]], [[0, 10, 3], [3, 8, 3], [6, 6, 2], [8, 5, 2], [10, 6, 2], [12, 8, 4]], [[0, 9, 6], [6, 7, 2], [8, 8, 8]],
+        [[0, 11, 3], [3, 10, 3], [6, 8, 2], [8, 6, 8]], [[0, 9, 3], [3, 10, 3], [6, 9, 2], [8, 7, 8]], [[0, 8, 2], [2, 9, 2], [4, 8, 2], [6, 7, 2], [8, 8, 4], [12, 4, 4]], [[0, 5, 14]],
+      ], "1 4 1 5 6 2 5 1"],
+    ],
+    grooves: [
+      { drum: "X.......x..x....", gong: "X.......x.......", cymbal: "....x.......x.x.", bass: "0..0..2.1..2..0.", hat: "..x...x...x...x.", stab: "......X.......X.", block: "x.xx..x.x.xx.xx." },
+      { drum: "X..x....X..x..x.", gong: "x.....x.....X...", cymbal: "..x.x.....x.x...", bass: "0.2.1.2.0.2.1.21", hat: "..X...X...X...X.", stab: "...X......X.....", block: "xx.x.xx.xx.x.xxx" },
+    ],
+    guests: {
+      suona: { vol: 0.36, cut: [1900, 1300] }, second: { what: "hollow", vol: 0.3, ring: 0.3, ...plucked }, lead: { what: "hollow", vol: 0.42, ring: 0.3, ...plucked }, riff: { vol: 0.3, cut: [1500, 1200] },
+      gong: { vol: 0.5, low: 10, ring: 1.9 }, block: { what: "coin", vol: 1 }, stab: { vol: 0.26, cut: [1700, 300] }, kick: { vol: 0.7 }, pluck: { what: "pipa", vol: 0.32, ring: 0.2 }, lute: { what: "pipa", ring: 0.5 }, bass: { ring: 0.2 },
+    },
+    /** Somebody shakes a chain round the corner, and somebody giggles. */
+    beyond(d) {
+      d.strike(kit.jingle, { f: 1250, len: 0.4, vol: 0.26, send: 1.4, into: left });
+      [0.5, 0.63, 0.76].forEach((at, i) => d.strike(kit.choir, { f: 430 - 30 * i, at, len: 0.12, vol: 0.2, hold: 0.05, cut: 1600, send: 1.4, into: right }));
+    },
+  },
+};
+/** Where we are, and where we have been told to be from the next bar on. */
+let shrine = SHRINES.nezha, bound = shrine;
+
+/** The band arrives: from here on it plays, and all cues are tuned, as it is done at this temple. */
+function settle() {
+  shrine = bound;
+  scale = shrine.scale;
+  // Every third night the band tunes to another key.
+  key = shrine.key + [0, 2, 5, 3][Math.floor((night - 1) / 3) % 4]!;
+}
+
+/** The music of the feast. Everything is always written down; which of it can be heard is up to the crowd. */
 const party = {
   plan(round: number, last: Plan | null): Plan {
-    const [chords, tune] = round % 2 ? (round % 4 === 1 ? [CALL_CHORDS, CALL] : [ANSWER_CHORDS, ANSWER]) : [RIDE_CHORDS, RIDE];
-    return { chords, tune, sung: round % 2 === 0, groove: GROOVES[(night - 1 + round) % GROOVES.length]!, picks: other(PICKS, last?.picks) };
+    const [tune, road] = shrine.songs[round % shrine.songs.length]!;
+    return { road, chords: bars(road), tune, sung: round % 2 === 0, groove: shrine.grooves[(night - 1 + round) % shrine.grooves.length]!, picks: other(PICKS, last?.picks) };
   },
   write(bar: number, { chords, tune, groove, picks }: Plan): Note[] {
     const last = bar === BARS - 1, line = tune[bar]!, notes: Note[] = [
       ...beats("kick", last ? "X...X...X......." : "X...X...X...X..."), ...beats("drum", last ? FILL : groove.drum), ...beats("gong", groove.gong),
       ...beats("cymbal", groove.cymbal), ...beats("hat", groove.hat), ...beats("hat", ",,.,,,.,,,.,,,.,", night > 3 ? 1 : 0.6), ...beats("claps", "....X.......X..."),
-      ...beats("gang", bar % 4 === 3 ? "X...X...X.X.X..." : bar % 2 ? "....X.......X..." : ""),
+      ...beats("gang", bar % 4 === 3 ? "X...X...X.X.X..." : bar % 2 ? "....X.......X..." : ""), ...beats("block", groove.block ?? ""), ...(shrine.extra?.(bar, chords) ?? []),
     ];
     if (!bar) notes.push({ at: 0, part: "crash", up: 0, vol: 1 });
     [...groove.bass].forEach((c, at) => {
@@ -1643,18 +1948,18 @@ const party = {
 const SCORES: Record<Exclude<Mood, "off">, Score> = {
   /** The fair from the next street, and somebody on this side of it who plays along on a lute. */
   title: {
-    ...party, tempo: () => 120, level: 0.8, veil: () => 3600, send: 0.75, share: (round) => [0.2, 0.45, 0.9, 0.35][round % 4]!,
+    ...party, tempo: () => shrine.stride * 120, level: 0.8, veil: () => 3600, send: 0.75, share: (round) => [0.2, 0.45, 0.9, 0.35][round % 4]!,
     write: (bar, plan) => [...party.write(bar, plan), ...tuneOn("lute", plan.tune[bar]!, 5, 0.95)],
   },
   /** As long as nobody dances, the party is somebody else's and has a wall in front of it. */
-  night: { ...party, tempo: () => 128 + (4 * (Math.min(night, 12) - 1)) / 11, level: 0.8, veil: () => 420 * 33 ** Math.min(1, crowd.mine / 0.45) * 0.4 ** crowd.rival, send: 0.28, share: () => null },
+  night: { ...party, tempo: () => shrine.stride * (128 + (4 * (Math.min(night, 12) - 1)) / 11), level: 0.8, veil: () => 420 * 33 ** Math.min(1, crowd.mine / 0.45) * 0.4 ** crowd.rival, send: 0.28, share: () => null },
 
   /** Between two nights. It never comes home: the tune is turned into a question. */
   choose: {
     tempo: () => 96, level: 1.15, veil: () => 7000, send: 0.6, share: () => 1,
     plan(_, last) {
-      const chords = other<readonly Chord[]>(ROADS, last?.chords);
-      return { chords, tune: wander(chords), sung: !last?.sung, groove: GROOVES[1], picks: other(PICKS, last?.picks) };
+      const road = other<string>(ROADS, last?.road), chords = bars(road);
+      return { road, chords, tune: wander(chords), sung: !last?.sung, groove: GROOVES[1]!, picks: other(PICKS, last?.picks) };
     },
     write(bar, { chords, tune, sung, picks }) {
       const chord = chords[bar * 2]!, notes = [...beats("block", "x..x..x...x.x...", 0.8), ...beats("drum", bar % 2 ? "x.....,...,....." : "x.........x.....", 0.45)];
@@ -1671,7 +1976,10 @@ const SCORES: Record<Exclude<Mood, "off">, Score> = {
   /** Before the altar: the wooden fish does not hurry, and smoke hangs in the chords. */
   ask: {
     tempo: () => 76, level: 1.15, veil: () => 3800, send: 0.9, share: () => 1,
-    plan: (round) => ({ chords: round % 2 ? bars("4 4 6 6 2 2 5 5") : bars("6 6 4 4 6 6 2 5"), tune: CALL, sung: round % 2 === 1, groove: GROOVES[0], picks: PICKS[1] }),
+    plan(round) {
+      const road = round % 2 ? "4 4 6 6 2 2 5 5" : "6 6 4 4 6 6 2 5";
+      return { road, chords: bars(road), tune: CALL, sung: round % 2 === 1, groove: GROOVES[0]!, picks: PICKS[1] };
+    },
     write(bar, { chords, tune, sung }) {
       const chord = chords[bar * 2]!, notes = [...beats("block", "x...x...x...x...", 1.1, -5), ...beats("drum", bar % 2 ? "" : "X..x............", 0.6, -4)];
       for (const n of [-3, -1, 1, 2]) notes.push({ at: 0, part: "pad", up: semi(toneOf(chord, n)), vol: 1.25, len: BAR });
@@ -1685,7 +1993,10 @@ const SCORES: Record<Exclude<Mood, "off">, Score> = {
   /** The morning after. The tune finds its last note. */
   end: {
     tempo: () => 88, level: 1.05, veil: () => 7500, send: 0.7, share: () => 1,
-    plan: (round) => ({ chords: round % 2 ? ANSWER_CHORDS : CALL_CHORDS, tune: round % 2 ? ANSWER : CALL, sung: round % 4 > 1, groove: GROOVES[0], picks: PICKS[round % 2]! }),
+    plan(round) {
+      const road = round % 2 ? ANSWER_ROAD : CALL_ROAD;
+      return { road, chords: bars(road), tune: round % 2 ? ANSWER : CALL, sung: round % 4 > 1, groove: GROOVES[0]!, picks: PICKS[round % 2]! };
+    },
     write(bar, { chords, tune, sung, picks }) {
       const notes = [...tuneOn("lute", tune[bar]!, 0, 0.75), ...beats("block", "....x.......x...", 0.7), ...beats("drum", "x.........,.....", 0.5)];
       for (const half of [0, 1]) {
@@ -1723,34 +2034,40 @@ class Layer {
   private readonly stems: Record<Stem, GainNode>;
   /** What each stem was last told to play at. */
   private readonly levels: Record<Stem, number>;
+  /** The players, with the guests of this place among them. */
+  private readonly band: Band;
   private plan: Plan | null = null;
   private notes: readonly Note[] = [];
   private bar = 0;
   private step = 0;
   /** The last two harmonies, because the music is written a little ahead of what is heard. */
-  private before = HOME;
-  private chord = HOME;
+  private before = scale.chords[1]!;
+  private chord = scale.chords[1]!;
   private since = 0;
 
-  constructor(private readonly ctx: AudioContext, readonly name: Exclude<Mood, "off">, readonly key: number) {
-    const score = (this.score = SCORES[name]), t = ctx.currentTime, pace = (this.pace = paceOf(name));
-    this.next = t + 0.1;
+  /** Without `from` it fades in over whatever was there; with it, it takes over on that very beat. */
+  constructor(private readonly ctx: AudioContext, readonly name: Exclude<Mood, "off">, readonly key: number, readonly shrine: Shrine, from?: number) {
+    const score = (this.score = SCORES[name]), t = from ?? ctx.currentTime, pace = (this.pace = paceOf(name)), [room, late, often] = shrine.room;
+    this.next = from ?? t + 0.1;
+    this.band = Object.fromEntries((Object.keys(PARTS) as Part[]).map((id) => [id, { ...PARTS[id], ...shrine.guests[id] }])) as Band;
     // stems -> pump (some) -> seats -> out (the fade) -> veil -> stage, and the square through a send.
     const out = (this.out = ctx.createGain()), veil = (this.veil = ctx.createBiquadFilter()), send = ctx.createGain(), pump = (this.pump = ctx.createGain());
+    out.gain.value = 0;
     out.gain.setValueAtTime(0, t);
-    out.gain.setTargetAtTime(score.level, t, FADE * 0.4);
+    if (from) out.gain.linearRampToValueAtTime(score.level, t + 0.004);
+    else out.gain.setTargetAtTime(score.level, t, FADE * 0.4);
     veil.frequency.value = score.veil();
     veil.Q.value = 0.3;
-    send.gain.value = score.send;
+    send.gain.value = score.send * room;
     out.connect(veil).connect(stage.dry);
     veil.connect(send).connect(stage.wet);
     pump.connect(out);
     const seats = [seat(ctx, -0.32, out), out, seat(ctx, 0.32, out)];
-    // An echo three sixteenths later, duller every time.
+    // An echo, usually three sixteenths later, duller every time.
     const echo = ctx.createDelay(1), dull = ctx.createBiquadFilter(), again = ctx.createGain();
-    echo.delayTime.value = 3 * pace;
+    echo.delayTime.value = late * pace;
     dull.frequency.value = 2300;
-    again.gain.value = 0.36;
+    again.gain.value = often;
     echo.connect(dull).connect(again).connect(echo);
     dull.connect(seats[2]!);
     this.nodes = [out, veil, send, pump, seats[0]!, seats[2]!, echo, dull, again];
@@ -1784,13 +2101,14 @@ class Layer {
     return t < this.since ? this.before : this.chord;
   }
 
-  /** Schedules everything that falls before `until`. */
-  advance(until: number) {
+  /** Schedules everything that falls before `until`. With `leave` it goes no further than the end of the bar, and tells whether it has got there. */
+  advance(until: number, leave = false) {
     this.balance();
     // The timer slept while the clock ran: carry on from here instead of playing what was missed all at once.
     this.next = Math.max(this.next, this.ctx.currentTime);
     while (this.next < until) {
       if (this.step === 0) {
+        if (leave) return true;
         if (this.bar % BARS === 0) this.plan = this.score.plan(this.bar / BARS, this.plan);
         this.notes = this.score.write(this.bar % BARS, this.plan!);
         this.bar++;
@@ -1802,14 +2120,16 @@ class Layer {
       }
       this.desk.t = this.next;
       for (const n of this.notes) if (n.at === this.step) this.play(n);
+      if (this.step === 8 && this.bar % 4 === 0 && (this.name === "night" || this.name === "title")) fair.beyond(this.next, this.shrine);
       this.step = (this.step + 1) % BAR;
       this.next += this.pace;
     }
+    return false;
   }
 
-  stop() {
-    this.out.gain.cancelScheduledValues(this.ctx.currentTime);
-    this.out.gain.setTargetAtTime(0, this.ctx.currentTime, FADE);
+  stop(at = this.ctx.currentTime, fade = FADE) {
+    this.out.gain.cancelScheduledValues(at);
+    this.out.gain.setTargetAtTime(0, at, fade);
     setTimeout(() => this.nodes.forEach((n) => n.disconnect()), FADE * 8000);
   }
 
@@ -1833,9 +2153,9 @@ class Layer {
   }
 
   private play(n: Note) {
-    const part: Player = PARTS[n.part], into = this.stems[part.stem], sample = kit[part.what], level = this.levels[part.stem];
+    const part = this.band[n.part], into = this.stems[part.stem], sample = kit[part.what], level = this.levels[part.stem];
     if (level < 0.01 || (part.small && cues.live > LOUD)) return;
-    const at = part.loose ? Math.random() * part.loose : 0, vol = n.vol * part.vol, f = part.tuned ? tuned(n.up, this.key) : sample.f * 2 ** (n.up / 12);
+    const up = n.up - (part.low ?? 0), at = part.loose ? Math.random() * part.loose : 0, vol = n.vol * part.vol, f = part.tuned ? tuned(up, this.key) : sample.f * 2 ** (up / 12);
     if (part.rise === undefined) this.desk.strike(sample, { f, at, len: part.ring, vol, into });
     else {
       const held = n.len! * this.pace, rise = Math.min(part.rise, held * 0.5), slide = n.scoop ? { f: f * 2 ** (n.scoop / 12), to: f, over: 0.045 } : { f };
@@ -1847,12 +2167,54 @@ class Layer {
   }
 }
 
-/** People talking under everything, and louder the more there is to talk about. It never stops; it is only not heard. */
-class Murmur {
+/** Something that happens at the edge of the square now and then: from which share of dancers on, and every how many seconds, at first and at the height of the feast. `k` is 0..1 from one to the other. */
+interface Sight { from: number; rare: number; often: number; play(d: Desk, k: number, into: AudioNode): void }
+const SIGHTS: readonly Sight[] = [
+  /** Sausages, or perhaps shaved ice; it is the tune that sells them. */
+  { from: 0.08, rare: 6, often: 2.6, play: (d, k, into) => d.strike(Math.random() < 0.5 ? kit.hawker : kit.vendor, { f: 290 * jitter(0.14), len: 1.4, vol: 0.34 + 0.2 * k, hold: 1, cut: 2100, send: 0.8, into }) },
+  /** The ice-cream man squeezes his horn: ba, bu. */
+  { from: 0.16, rare: 11, often: 6, play(d, k, into) {
+    for (const [at, f, len] of [[0, 392, 0.15], [0.24, 311, 0.26]] as const) d.strike(kit.suona, { f: f * 1.04, to: f, over: 0.05, at, len: len + 0.06, vol: 0.2 + 0.08 * k, rise: 0.012, hold: len, cut: 1200, send: 0.7, into });
+  } },
+  { from: 0.12, rare: 7, often: 3, play(d, k, into) {
+    const f = 1180 * jitter(0.12);
+    for (let i = 0; i < 4; i++) d.strike(kit.bell, { f, at: 0.15 * i * jitter(0.06), len: 0.4, vol: 0.13 + 0.07 * k, send: 0.8, into });
+  } },
+  /** In front of somebody else's door. */
+  { from: 0.22, rare: 9, often: 3.2, play: (d, k, into) => d.strike(kit.crackle, { f: 760 * jitter(0.15), len: 1.5, vol: 0.5 + 0.35 * k, rise: 0.03, hold: 0.9, cut: 1700, send: 1.4, into }) },
+  /** A second band, two streets away. It keeps to our beat, or we to theirs. */
+  { from: 0.33, rare: 7, often: 3.6, play(d, k, into) {
+    const step = layer?.pace ?? paceOf(mood);
+    d.t = layer?.beatAfter(d.t) ?? d.t;
+    [0, 4, 6, 8, 12].forEach((at, i) => d.strike(kit.gong, { f: i % 2 ? 540 : 390, to: i % 2 ? 575 : 410, at: at * step, len: 0.6, vol: 0.18 + 0.12 * k, cut: 1700, send: 1.2, into }));
+    for (const at of [4, 12]) d.strike(kit.cymbal, { at: at * step, len: 0.35, vol: 0.16 + 0.1 * k, cut: 3200, send: 1, into });
+  } },
+  /** It goes round the square like wind through a tree. */
+  { from: 0.66, rare: 7, often: 3.4, play(d, k, into) {
+    d.strike(kit.roar, { f: 340 * jitter(0.1), len: 3, vol: 0.26 + 0.3 * k, rise: 0.9, hold: 1.4, cut: 2800, send: 0.7, into });
+    d.strike(kit.applause, { f: 840, at: 0.7, len: 2.4, vol: 0.14 + 0.2 * k, rise: 0.8, hold: 1.1, cut: 3400, send: 0.5 });
+  } },
+];
+
+/** The fair around the dance. With nobody dancing it is a street in the evening; with everybody dancing it is the place to be. */
+class Fair {
+  /** Full open unless something has to be heard above it. */
+  readonly out: Bus;
   private readonly calm: GainNode;
   private readonly keen: GainNode;
+  private readonly desk: Desk;
+  private readonly sides: readonly AudioNode[];
+  /** When each of the sights is due. */
+  private readonly due = SIGHTS.map(() => 0);
   constructor(private readonly ctx: AudioContext) {
-    // Two speeds of the same crowd: together they take minutes to repeat.
+    const half = makeBus(ctx, sfxBus.dry, sfxBus.wet);
+    half.dry.gain.value = half.wet.gain.value = 0.5;
+    this.out = makeBus(ctx, half.dry, half.wet);
+    this.out.dry.gain.value = this.out.wet.gain.value = 1;
+    this.desk = new Desk(ctx, this.out.dry, this.out.wet);
+    this.desk.level = 0.45; // all of this is across the street
+    this.sides = [seat(ctx, -0.8, this.out.dry), seat(ctx, 0.8, this.out.dry)];
+    // Two speeds of the same crowd: together they take minutes to repeat. They never stop; they are only not heard.
     [this.calm, this.keen] = [[0.86, 900], [1.17, 1900]].map(([speed, open]) => {
       const src = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), g = ctx.createGain();
       src.buffer = kit.babble.buf;
@@ -1860,16 +2222,39 @@ class Murmur {
       src.playbackRate.value = speed!;
       filter.frequency.value = open!;
       g.gain.value = 0;
-      src.connect(filter).connect(g).connect(sfxBus.dry);
+      src.connect(filter).connect(g).connect(this.out.dry);
       src.start();
       return g;
     }) as [GainNode, GainNode];
   }
 
-  follow() {
-    const t = this.ctx.currentTime, near = mood === "night" ? 1 : mood === "title" ? 0.7 : 0;
-    this.calm.gain.setTargetAtTime(near * 0.09, t, 0.5);
-    this.keen.gain.setTargetAtTime(near * (0.02 + 0.13 * Math.max(crowd.mine, crowd.rival)), t, 0.5);
+  get live() {
+    return this.desk.live;
+  }
+
+  /** Follows the crowd, and lets happen what is due before `until`. */
+  advance(until: number) {
+    const t = this.ctx.currentTime, k = mood === "night" ? Math.max(crowd.mine, 0.6 * crowd.rival) : mood === "title" ? 0.3 : 0, near = mood === "night" || mood === "title" ? 1 : 0;
+    this.calm.gain.setTargetAtTime(near * (0.05 + 0.2 * k), t, 0.5);
+    this.keen.gain.setTargetAtTime(near * 0.3 * k, t, 0.5);
+    SIGHTS.forEach((sight, i) => {
+      // Once there are people enough, it does not take long.
+      if (!wantSfx || heart || k < sight.from) this.due[i] = t + 0.4 + 0.35 * i;
+      if (this.due[i]! > until) return;
+      const grown = (k - sight.from) / (1 - sight.from);
+      if (cues.live < LOUD) {
+        this.desk.t = Math.max(this.due[i]!, t);
+        sight.play(this.desk, grown, this.sides[Math.random() < 0.5 ? 0 : 1]!);
+      }
+      this.due[i] = Math.max(this.due[i]!, t) + (sight.rare + grown * (sight.often - sight.rare)) * jitter(0.35);
+    });
+  }
+
+  /** The tune takes a breath, and what lies beyond the houses can be heard. */
+  beyond(at: number, place: Shrine) {
+    if (!wantSfx || heart || cues.live > LOUD) return;
+    this.desk.t = at;
+    place.beyond?.(this.desk);
   }
 }
 
@@ -1880,9 +2265,14 @@ export function playMood(name: Mood, onNight?: number): void {
   heart = 0;
   mood = name;
   night = name === "title" ? 1 : Math.max(1, onNight ?? night);
-  // Every third night the band tunes to another key.
-  key = [0, 2, 5, 3][Math.floor((night - 1) / 3) % 4]!;
+  settle();
   retune();
+}
+
+/** The next temple. Music that is running plays its bar to the end and goes on as it is done there; otherwise it begins that way. */
+export function setShrine(id: GodId): void {
+  bound = SHRINES[id];
+  if (!layer) settle();
 }
 
 /** Share of the crowd that follows, 0..1, and how much belongs to the rival: which layers play. Glides, so it can be called often. */
@@ -1913,21 +2303,27 @@ function onGrid(t: number) {
 function retune() {
   if (!ctx) return;
   const want = wantMusic ? mood : "off";
-  if (layer ? layer.name === want && layer.key === key && layer.pace === paceOf(want) : want === "off") return;
+  if (layer ? layer.name === want && layer.shrine === shrine && layer.key === key && layer.pace === paceOf(want) : want === "off") return;
   layer?.stop();
-  layer = want === "off" ? null : new Layer(ctx, want, key);
+  layer = want === "off" ? null : new Layer(ctx, want, key, shrine);
 }
 
 function schedule() {
   if (!ctx || ctx.state !== "running") return;
   crowd.mine += 0.14 * (said.mine - crowd.mine);
   crowd.rival += 0.14 * (said.rival - crowd.rival);
-  murmur.follow();
+  fair.advance(ctx.currentTime + LOOKAHEAD);
   // Not far ahead, so that it falls silent the moment it may.
   if (heart && heart < ctx.currentTime + 0.12) {
     heart = Math.max(heart, ctx.currentTime);
     pound(heart);
     heart += 8 * (layer?.pace ?? paceOf(mood));
   }
-  layer?.advance(ctx.currentTime + LOOKAHEAD);
+  if (!layer?.advance(ctx.currentTime + LOOKAHEAD, bound !== shrine)) return;
+  // The bar is over: one band puts down its instruments on the very beat on which the other one begins.
+  const { name, next } = layer;
+  layer.stop(next, 0.05);
+  settle();
+  layer = new Layer(ctx, name, key, shrine, next);
+  layer.advance(ctx.currentTime + LOOKAHEAD);
 }

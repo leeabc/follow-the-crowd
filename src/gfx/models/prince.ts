@@ -5,29 +5,29 @@ import { blob, cloth, dome, DYE, lock, model, shine, skull, toward, toy, worn } 
 import type { Doll } from "./chibi.ts";
 
 /** His head is a little larger still than anybody else's. All that is on it is made in the common size and grows with it. */
-const GROWN = 1.06;
+export const GROWN = 1.06;
 
 // ---- goldsmith's work ----
 
 /** A cushion facing +z: half its width, half its height, how far it swells. */
-const pad = (k: Kit, x: number, y: number, h: number, m: string, seg = 14) => k.scale(x, y, h, () => k.turn(90, 0, 0, () => k.lathe([[1, 0], [0.9, 0.44], [0.58, 0.82], [0, 1]], seg, { m })));
+export const pad = (k: Kit, x: number, y: number, h: number, m: string, seg = 14) => k.scale(x, y, h, () => k.turn(90, 0, 0, () => k.lathe([[1, 0], [0.9, 0.44], [0.58, 0.82], [0, 1]], seg, { m })));
 /** A stone in a setting of gold, facing +z. */
-const stone = (k: Kit, r: number, m: string, seg = 12) => {
+export const stone = (k: Kit, r: number, m: string, seg = 12) => {
   k.turn(90, 0, 0, () => k.lathe([[r * 1.45, 0], [r * 1.34, r * 0.34], [r * 0.95, r * 0.5]], seg, { m: "gold" }));
   k.at(0, 0, r * 0.4, () => pad(k, r, r, r * 0.55, m, seg));
 };
 /** A curl of gold wire in the plane of the front that begins at the origin, runs along +x and winds itself up. */
-const curl = (k: Kit, size: number, r: number) => k.tube(Array.from({ length: 13 }, (_, i): V3 => {
+export const curl = (k: Kit, size: number, r: number) => k.tube(Array.from({ length: 13 }, (_, i): V3 => {
   const t = i / 12, a = -Math.PI / 2 + t * Math.PI * 2.2, q = size * 0.42 * (1 - t * 0.72);
   return [size * 0.62 * Math.min(1, t * 5) + Math.cos(a) * q, size * 0.42 + Math.sin(a) * q, 0];
 }), r, { m: "gold", sides: 4, r2: r * 1.4 });
 /** The outline of a lotus petal standing on the origin, `w` to either side and `h` tall. */
-const petal = (w: number, h: number, n: number): V3[] => Array.from({ length: n }, (_, i) => {
+export const petal = (w: number, h: number, n: number): V3[] => Array.from({ length: n }, (_, i) => {
   const a = (i / n) * Math.PI * 2, y = 0.5 - 0.5 * Math.cos(a);
   return [w * Math.sin(a) * (1.12 - 0.42 * y * y), h * (y + 0.1 * y ** 6), 0];
 });
 /** A tongue of padded silk on a plate of gold that hangs from the origin and faces +z. Those at the back are cut more simply. */
-function flap(k: Kit, w: number, h: number, m: string, seg: number, sew?: () => void) {
+export function flap(k: Kit, w: number, h: number, m: string, seg: number, sew?: () => void) {
   k.at(0, -h * 0.5, 0, () => {
     k.scale(w * 1.14, h * 0.5 + w * 0.14, 1, () => k.turn(90, 0, 0, () => k.lathe([[1, 0], [0.8, 0.0125]], seg, { m: "gold" })));
     k.at(0, 0, 0.0095, () => pad(k, w * 0.9, h * 0.5 - w * 0.1, 0.018, m, seg));
@@ -35,18 +35,18 @@ function flap(k: Kit, w: number, h: number, m: string, seg: number, sew?: () => 
   });
 }
 /** A tassel hanging from the origin by a pearl. */
-function tassel(k: Kit, l: number, m: string) {
+export function tassel(k: Kit, l: number, m: string) {
   k.at(0, -l * 0.32, 0, () => k.ball(l * 0.19, 6, { m: "pearl" }));
   k.at(0, -l, 0, () => k.lathe([[0, 0], [l * 0.22, l * 0.05], [l * 0.12, l * 0.6], [0, l * 0.74]], 7, { m }));
 }
 /** A smooth way through all of the points, with `n` steps from each to the next. */
-const flowing = (way: readonly V3[], n: number): V3[] => way.flatMap((b, i) => {
+export const flowing = (way: readonly V3[], n: number): V3[] => way.flatMap((b, i) => {
   if (i === way.length - 1) return [b];
   const a = way[Math.max(0, i - 1)]!, c = way[i + 1]!, d = way[Math.min(way.length - 1, i + 2)]!, on = (t: number, q: 0 | 1 | 2) => 0.5 * (2 * b[q] + (c[q] - a[q]) * t + (2 * a[q] - 5 * b[q] + 4 * c[q] - d[q]) * t * t + (3 * b[q] - a[q] - 3 * c[q] + d[q]) * t ** 3);
   return Array.from({ length: n }, (_, j): V3 => [on(j / n, 0), on(j / n, 1), on(j / n, 2)]);
 });
 /** A ribbon of silk, broad as seen from the front, along a way, and round at its end. A hem of gold cord runs along both of its edges. */
-const ribbon = (k: Kit, way: readonly V3[], r: number, r2: number, n = 4, hem = true) => k.scale(1, 1, 0.3, () => {
+export const ribbon = (k: Kit, way: readonly V3[], r: number, r2: number, n = 4, hem = true) => k.scale(1, 1, 0.3, () => {
   const path = flowing(way, n).map(([x, y, z]): V3 => [x, y, z / 0.3]), last = path.length - 1;
   k.tube(path, r, { m: "sash", sides: 8, r2, soft: true });
   if (hem) for (const s of [1, -1]) k.tube(path.map(([x, y, z], i): V3 => {
@@ -58,7 +58,7 @@ const ribbon = (k: Kit, way: readonly V3[], r: number, r2: number, n = 4, hem = 
 // ---- what he wears ----
 
 /** Boots of blue satin with thick white soles, whose toes turn up. */
-const boots = (k: Kit) => {
+export const boots = (k: Kit) => {
   for (const [part, x] of [["legL", 0.074], ["legR", -0.074]] as const) k.moving(part, () => k.at(x, 0, 0, () => {
     k.lathe([[0.064, 0.06], [0.066, 0.2]], 14, { m: "blue" });
     k.at(0, 0.012, 0.026, () => k.scale(0.071, 0.086, 0.102, () => k.lathe([[0.98, 0], [1, 0.25], [0.86, 0.64], [0.5, 0.92], [0, 1]], 16, { m: "blue" })));
@@ -118,7 +118,7 @@ function arms(k: Kit) {
   })));
 }
 /** A pennant for the back: a pole, and on it a triangle with all of its corners rounded off, like a cushion. */
-function pennant(k: Kit, m: string, long: number) {
+export function pennant(k: Kit, m: string, long: number) {
   k.lathe([[0.0105, 0.03], [0.0105, long]], 8, { m: "gold" });
   k.lathe([[0.0105, long - 0.012], [0.022, long + 0.002], [0.024, long + 0.016], [0.015, long + 0.034], [0, long + 0.042]], 8, { m: "gold" });
   const corners: V2[] = [[0.008, -0.022], [0.008, -0.225], [0.215, -0.085]], edge = corners.flatMap(([x, y], i): V2[] => {

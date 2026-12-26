@@ -6,12 +6,15 @@
  * An act of the Prince starts it off, and beat after beat the dance passes on. The chain of these beats lasts the whole night, and once it is long enough
  * the square boils and everybody is easier to win. A night is won when eight in ten dance. How hot it was, everybody who dances times the length of the
  * chain, act by act, decides what it is worth.
+ *
+ * There are two ways to travel. A run is twelve nights, each harder than the last, and ends when three of them stay cold. A procession goes from temple to
+ * temple for ever: nothing ever ends it, and how much it asks for follows how well it goes.
  */
 import {
-  ASK_EVERY, ASK_FROM, CAPTURE, CUPS, DEBUT, ENDLESS, FEVERS, FLOPS, FULL, GLORY, gloryOf, HAND, KINDS, LANTERN, LAST_NIGHT, LAWS, LAW_IDS, mixOf, MOVE_IDS, PARS, PASS, PRESS, PUSHES, RUNGS, SIZES, STAR, STARTERS, STEEPER, TROUBLE_EVERY,
-  TROUBLE_IDS, TROUPE, TURNS, WEARY,
+  ASK_EVERY, ASK_FROM, CAPTURE, CUPS, DEBUT, ENDLESS, FEVERS, FLOPS, FULL, GLORY, gloryOf, GODS, HAND, KINDS, LANTERN, LAST_NIGHT, LAWS, LAW_IDS, LEGS, mixOf, MOVE_IDS, PARS, PASS, PRESS, PUSHES, ROUTE, RUNGS, SIZES, STAR, STAY, STEEPER, SWELL,
+  TROUBLE_EVERY, TROUBLE_IDS, TROUPE, TURNS, WEARY,
 } from "./content.ts";
-import type { Cup, Kind, LawId, MoveId, SecretId, TroubleId } from "./content.ts";
+import type { Cup, GodId, Kind, LawId, MoveId, SecretId, TroubleId } from "./content.ts";
 
 /** What someone does: nothing, what you do, or what a rival does. */
 export type Act = 0 | 1 | 2;
@@ -45,7 +48,16 @@ export interface Flow {
 export interface State {
   rng: number;
   rank: number;
+  /** Who dances ahead, and at whose temple it began. */
+  god: GodId;
+  home: GodId;
   night: number;
+  /** The night of a run that tonight is as hard as. */
+  level: number;
+  /** On a procession: temples left behind, and the night at the present one, from 0; -1 on the way there. */
+  tour: { stop: number; leg: number } | null;
+  /** About how many people tonight's square holds. */
+  size: number;
   /** One per seat of tonight's square. */
   crowd: Person[];
   turns: number;
@@ -67,7 +79,7 @@ export interface State {
   total: number;
   flops: number;
   flow: Flow | null;
-  phase: "play" | "push" | "ask" | "choose" | "won" | "over";
+  phase: "play" | "push" | "ask" | "choose" | "travel" | "won" | "over";
   offer: Offer[];
   /** How many of them may be taken. */
   picks: number;
@@ -88,6 +100,8 @@ export type Action =
   | { t: "rest" }
   | { t: "take"; i: number }
   | { t: "onward" }
+  /** On to the next temple, with whoever is to dance ahead there. */
+  | { t: "visit"; god: GodId }
   /** Puts something at stake, or leaves the gods alone. */
   | { t: "stake"; i: number | null }
   | { t: "throw" }
@@ -116,6 +130,8 @@ export type Event =
   | { t: "flop"; short: number; flops: number }
   | { t: "offer" }
   | { t: "ask" }
+  /** The last night at this temple was a great one: time to move on. */
+  | { t: "travel" }
   | { t: "cups"; cup: Cup; rung: number }
   | { t: "blessed"; times: number; luck: number }
   | { t: "cursed"; stake: Stake }
@@ -180,15 +196,26 @@ export function squareOf(n: number): Square {
   return made;
 }
 export const has = (s: State, id: LawId) => s.laws[id] ?? 0;
-export const square = (s: State) => squareOf(SIZES[Math.min(s.night, LAST_NIGHT) - 1]! + 25 * has(s, "swarm"));
-export const troubleOf = (s: State, night = s.night): TroubleId | null => (night % TROUBLE_EVERY || (night > LAST_NIGHT && !s.endless) ? null : s.troubles[(night / TROUBLE_EVERY - 1) % s.troubles.length]!);
+export const square = (s: State) => squareOf(s.size);
+/** The night of a run whose crowd is as large as tonight's. */
+const gradeOf = (s: State) => Math.max(1, Math.min(LAST_NIGHT, s.level + (s.tour ? SWELL[Math.max(0, s.tour.leg)]! : 0)));
+/** Whose temple it is tonight, or on some other night of a run. */
+export const shrineOf = (s: State, night = s.night): GodId => ROUTE[(ROUTE.indexOf(s.home) + (s.tour ? s.tour.stop : Math.floor((night - 1) / STAY))) % ROUTE.length]!;
+/** What is wrong tonight: on every fourth night of a run, and on the great night of a temple as soon as there is enough going on besides. */
+export function troubleOf(s: State, night = s.night): TroubleId | null {
+  if (s.tour) return s.tour.leg === LEGS - 1 && s.level >= TROUBLE_EVERY ? s.troubles[s.tour.stop % s.troubles.length]! : null;
+  return night % TROUBLE_EVERY || (night > LAST_NIGHT && !s.endless) ? null : s.troubles[(night / TROUBLE_EVERY - 1) % s.troubles.length]!;
+}
 /** Heat of a good night, by which the present one is measured. */
-export const parOf = (s: State, past = Math.max(0, s.night - LAST_NIGHT)) => Math.round(PARS[Math.min(s.night, LAST_NIGHT) - 1]! * ENDLESS ** past * STEEPER ** (past ** 2));
-export const turnsOf = (s: State) => TURNS + has(s, "encore") - (troubleOf(s) === "curfew" ? 1 : 0);
+export function parOf(s: State) {
+  const past = Math.max(0, s.level - LAST_NIGHT);
+  return Math.round(PARS[gradeOf(s) - 1]! * ENDLESS ** past * STEEPER ** (past ** 2));
+}
+export const turnsOf = (s: State) => TURNS + has(s, "encore") + (s.god === "xie" ? 1 : 0) - (troubleOf(s) === "curfew" ? 1 : 0);
 /** Beats it takes until the square boils. */
-export const feverAt = (s: State) => Math.max(5, Math.round(FEVERS[Math.min(s.night, LAST_NIGHT) - 1]! * (1 + 0.03 * s.rank + 0.04 * Math.max(0, s.night - LAST_NIGHT))) - 4 * has(s, "trend"));
+export const feverAt = (s: State) => Math.max(5, Math.round(FEVERS[gradeOf(s) - 1]! * (1 + 0.05 * s.rank + 0.04 * Math.max(0, s.level - LAST_NIGHT))) - 4 * has(s, "trend") - (s.god === "nezha" ? 5 : 0));
 /** Beats that may be foreseen, counting the one the act itself makes. */
-export const sightOf = (s: State) => (troubleOf(s) === "dark" ? 1 : 3 + 2 * has(s, "foresee"));
+export const sightOf = (s: State) => (troubleOf(s) === "dark" ? 1 : 3 + 2 * has(s, "foresee") + (s.god === "mazu" ? 2 : 0));
 
 /** Everyone within `far` steps, nearest first. */
 export function circle(q: Square, seat: number, far: number): number[] {
@@ -224,6 +251,8 @@ function wind(q: Square, seat: number, way: number): number[] {
   const front = half(way, 1), back = half(way + 3, -1);
   return [...back.reverse(), seat, ...front];
 }
+/** Everybody else of somebody's kind, nearest first. */
+const alike = (s: State, q: Square, seat: number) => s.crowd.flatMap((p, i) => (i !== seat && p.kind === s.crowd[seat]!.kind ? [[i, Math.hypot(q.x[i]! - q.x[seat]!, q.z[i]! - q.z[seat]!)] as const] : [])).sort((a, b) => a[1] - b[1]).map(([i]) => i);
 export interface Reach {
   /** Everyone the act sways at once, in the order it gets to them. */
   who: number[];
@@ -259,10 +288,12 @@ export function reach(s: State, move: MoveId, seat: number): Reach {
       who = spots.flatMap((i) => circle(q, i, 1));
       break;
     }
-    case "thread": who = [seat, ...s.crowd.flatMap((p, i) => (i !== seat && idle(i) && p.kind === s.crowd[seat]!.kind ? [[i, Math.hypot(q.x[i]! - q.x[seat]!, q.z[i]! - q.z[seat]!)] as const] : [])).sort((a, b) => a[1] - b[1]).slice(0, 8).map(([i]) => i)]; break;
+    case "thread": who = [seat, ...alike(s, q, seat).filter(idle).slice(0, 8)]; break;
     case "drum": who = [seat]; warmed = circle(q, seat, 2); break;
     case "lantern": who = [seat];
   }
+  // 月老 has threads to spare: two more people like the one it begins with, wherever they are.
+  if (s.god === "yue") who.push(...alike(s, q, seat).filter((i) => idle(i) && !who.includes(i)).slice(0, 2));
   who = [...new Set(who)].filter((i) => s.crowd[i]!.kind !== "guard" && !s.crowd[i]!.boss);
   if (has(s, "quake") && (move === "stomp" || move === "twin")) warmed = [...new Set(who.flatMap((i) => q.near[i]!))].filter((i) => !who.includes(i));
   return { who, spots, warmed: warmed.filter((i) => s.crowd[i]!.kind !== "guard") };
@@ -274,9 +305,10 @@ export function reach(s: State, move: MoveId, seat: number): Reach {
 function needs(s: State, seat: number, chain: number): number {
   const p = s.crowd[seat]!, q = square(s);
   if (p.kind === "guard") return 99;
-  let n = p.boss ? 4 : KINDS[p.kind].needs - p.warm;
+  let n = p.boss ? (s.god === "guan" ? 3 : 4) : KINDS[p.kind].needs - p.warm;
   if (p.kind === "easy" && !p.boss) n += (troubleOf(s) === "rain" ? 1 : 0) - has(s, "mood");
   if (p.kind === "stiff") n -= has(s, "thaw");
+  if (p.kind === "elder" && s.god === "tudi") n--;
   if (chain >= feverAt(s)) n--;
   // At the edge there are fewer to wait for.
   return Math.max(1, Math.min(n, q.near[seat]!.filter((j) => s.crowd[j]!.kind !== "guard").length));
@@ -292,11 +324,13 @@ export function cells(s: State, seat: number, act: Act = 1, chain = s.flow?.chai
   }
   return { need: Math.max(needs(s, seat, chain), own + 1), have };
 }
+/** Whether somebody stays put just because so many dance: rebels do, unless the square boils or it is 關公 who asks. */
+export const balks = (s: State, seat: number, have: number, chain = s.flow?.chain ?? s.chain) => s.crowd[seat]!.kind === "rebel" && have > 2 && s.god !== "guan" && chain < feverAt(s);
 function sways(s: State, seat: number, act: Act, chain: number) {
   const p = s.crowd[seat]!;
   if (p.act === act || p.kind === "guard" || (act === 2 && p.act === 1 && has(s, "loyal"))) return false;
   const { need, have } = cells(s, seat, act, chain);
-  return have >= need && !(act === 1 && p.kind === "rebel" && have > 2 && chain < feverAt(s));
+  return have >= need && !(act === 1 && balks(s, seat, have, chain));
 }
 /** What someone adds to the crowd. */
 export function worth(s: State, seat: number): number {
@@ -443,7 +477,7 @@ function answer(s: State, ev: Event[]) {
     const free = (i: number) => s.crowd[i]!.kind !== "guard" && s.crowd[i]!.act !== 2 && !(s.crowd[i]!.act === 1 && has(s, "loyal"));
     const who = circle(q, seat, 1).filter(free);
     // Around his own circle he looks for one more to start from.
-    who.push(...shuffle(s, circle(q, seat, 4).filter((i) => !who.includes(i) && free(i) && q.near[i]!.some((j) => s.crowd[j]!.act === 2))).slice(0, 1 + (troubleOf(s) === "duel" ? 1 : 0) + Math.floor(s.night / 8)));
+    who.push(...shuffle(s, circle(q, seat, 4).filter((i) => !who.includes(i) && free(i) && q.near[i]!.some((j) => s.crowd[j]!.act === 2))).slice(0, 1 + (troubleOf(s) === "duel" ? 1 : 0) + Math.floor(s.level / 8)));
     for (const i of who) s.crowd[i]!.act = 2;
     ev.push({ t: "rival", seat, who });
     for (let n = 0; n < 3; n++) {
@@ -462,7 +496,8 @@ function draw(s: State) {
   return s.bag.pop()!;
 }
 function gather(s: State) {
-  const q = square(s), n = q.x.length, mix = mixOf(s.night, s.rank), trouble = troubleOf(s);
+  const q = square(s), n = q.x.length, mix = mixOf(s.level, s.rank), trouble = troubleOf(s);
+  for (const [k, share] of Object.entries(GODS[shrineOf(s)].mix) as [Kind, number][]) mix[k] = (mix[k] ?? 0) + share;
   mix.kid = (mix.kid ?? 0) + 7 * has(s, "school") + 2 * has(s, "swarm");
   mix.pair = (mix.pair ?? 0) + 6 * has(s, "lovers");
   mix.star = (mix.star ?? 0) + 3 * has(s, "idol");
@@ -478,7 +513,7 @@ function gather(s: State) {
   if (pairs.length & 1) s.crowd[pairs.pop()!]!.kind = "plain";
   for (let i = 0; i < pairs.length; i += 2) (s.crowd[pairs[i]!]!.mate = pairs[i + 1]!), (s.crowd[pairs[i + 1]!]!.mate = pairs[i]!);
   // Rivals stand where they have room, away from the edge and from each other.
-  const bosses = (s.night >= DEBUT.boss! ? 1 : 0) + (s.night > 8 ? 1 : 0) + (s.night > 16 ? 1 : 0) + (trouble === "duel" ? 1 : 0), taken: number[] = [];
+  const bosses = (s.level >= DEBUT.boss! ? 1 : 0) + (s.level > 8 ? 1 : 0) + (s.level > 16 ? 1 : 0) + (trouble === "duel" ? 1 : 0), taken: number[] = [];
   for (const i of shuffle(s, q.x.map((_, i) => i))) {
     if (taken.length >= bosses) break;
     if (circle(q, i, 2).length < 19 || taken.some((j) => Math.hypot(q.x[i]! - q.x[j]!, q.z[i]! - q.z[j]!) < 6)) continue;
@@ -488,31 +523,39 @@ function gather(s: State) {
   }
   for (const p of s.crowd) if (p.mate >= 0 && s.crowd[p.mate]!.kind !== "pair") p.mate = -1;
   // Later than late there is always somebody who has seen it all before.
-  const weary = WEARY * Math.max(0, s.night - LAST_NIGHT);
+  const weary = WEARY * Math.max(0, s.level - LAST_NIGHT);
   if (weary) for (const p of s.crowd) if (p.kind !== "guard" && !p.boss) p.warm -= Math.floor(weary + roll(s));
+}
+/** On a procession a night that was won leads on to the next, which asks for more; after a cold one the same is tried again, and asks for less. */
+function march(s: State, tour: NonNullable<State["tour"]>) {
+  if (s.passed) tour.leg++, (s.level += gloryOf(s.heat, parOf(s)) > 2 ? 2 : 1);
+  else s.level = Math.max(1, s.level - 2);
 }
 function dusk(s: State, ev: Event[]) {
   s.night++;
+  if (s.tour) march(s, s.tour);
+  else s.level = s.night;
+  s.size = SIZES[gradeOf(s) - 1]! + 25 * has(s, "swarm");
   s.heat = s.played = s.chain = 0;
   s.passed = false;
   s.offer = [];
   s.phase = "play";
   s.turns = Math.max(1, turnsOf(s) - s.owed);
-  s.pushes = PUSHES + has(s, "hand") + s.spare;
+  s.pushes = Math.max(0, PUSHES + has(s, "hand") + s.spare + (s.god === "mazu" ? 1 : s.god === "xie" ? -1 : 0));
   s.owed = s.spare = 0;
   gather(s);
   s.hand = [];
   while (s.hand.length < HAND + has(s, "wide")) s.hand.push(draw(s));
   ev.push({ t: "night", night: s.night, trouble: troubleOf(s) });
 }
-/** Three things to choose from, and a fourth after a good night. */
+/** Three things to choose from, a fourth after a good night, and one more from 土地公. */
 function offers(s: State): Offer[] {
-  const known = (id: LawId) => !LAWS[id].who || s.night + 1 >= (DEBUT[LAWS[id].who!] ?? 1);
+  const known = (id: LawId) => !LAWS[id].who || s.level + 1 >= (DEBUT[LAWS[id].who!] ?? 1);
   const laws = shuffle(s, LAW_IDS.filter((id) => has(s, id) < LAWS[id].max && known(id) && (id !== "cheer" || s.flops > 0) && (id !== "troupe" || s.deck.some((m) => TROUPE.includes(m)))));
   // After a second flop there is always a way to make up for one.
   if (s.flops > 1 && laws.includes("cheer")) laws.unshift(...laws.splice(laws.indexOf("cheer"), 1));
-  const n = gloryOf(s.heat, parOf(s)) ? 4 : 3, out: Offer[] = laws.slice(0, n).map((id) => ({ t: "law", id })), moves = shuffle(s, MOVE_IDS.filter((id) => !s.deck.includes(id)));
-  if (moves.length && (s.night < 3 || roll(s) < 0.6)) out[n - 1] = { t: "move", id: moves[0]! };
+  const n = (gloryOf(s.heat, parOf(s)) ? 4 : 3) + (s.god === "tudi" ? 1 : 0), out: Offer[] = laws.slice(0, n).map((id) => ({ t: "law", id })), moves = shuffle(s, MOVE_IDS.filter((id) => !s.deck.includes(id)));
+  if (moves.length && (s.level < 3 || s.tour?.leg === -1 || roll(s) < 0.6)) out[Math.min(n - 1, out.length)] = { t: "move", id: moves[0]! };
   return out;
 }
 function finish(s: State, ev: Event[]) {
@@ -525,8 +568,9 @@ function finish(s: State, ev: Event[]) {
     ev.push({ t: "dawn", heat: s.heat, tier, spare: s.spare });
     if (tier === GLORY.length) ev.push({ t: "secret", id: "legend" });
   } else {
-    s.flops++;
     s.tally.flops++;
+    // On a procession nobody counts them.
+    if (!s.tour) s.flops++;
     ev.push({ t: "flop", short: line - mine, flops: s.flops });
     if (s.flops >= FLOPS) {
       s.phase = "over";
@@ -535,17 +579,23 @@ function finish(s: State, ev: Event[]) {
     }
   }
   s.turns = 0;
-  if (s.night === LAST_NIGHT && !s.endless) {
+  if (s.tour && s.passed && s.tour.leg === LEGS - 1) {
+    s.phase = "travel";
+    ev.push({ t: "travel" });
+    return;
+  }
+  if (!s.tour && s.night === LAST_NIGHT && !s.endless) {
     s.phase = "won";
     ev.push({ t: "won" });
     if (!s.tally.flops) ev.push({ t: "secret", id: "clean" });
     return;
   }
-  if (s.night >= ASK_FROM && s.night % ASK_EVERY === 0) {
+  // The gods are asked before the great night of a temple, or every third night of a run that would not end.
+  if (s.tour ? s.tour.stop > 0 && s.passed && s.tour.leg === LEGS - 2 : s.night >= ASK_FROM && s.night % ASK_EVERY === 0) {
     const own = LAW_IDS.filter((id) => has(s, id) && id !== "cheer"), stakes: Stake[] = [{ t: "turn" }];
     if (own.length) stakes.push({ t: "law", id: own[Math.floor(roll(s) * own.length)]! });
     // The last chance is never at stake: a throw of wood does not end a run.
-    if (s.flops < FLOPS - 1) stakes.push({ t: "flop" });
+    if (!s.tour && s.flops < FLOPS - 1) stakes.push({ t: "flop" });
     s.ask = { stakes, stake: null, rung: 0 };
     s.phase = "ask";
     ev.push({ t: "ask" });
@@ -558,18 +608,22 @@ function present(s: State, ev: Event[]) {
   ev.push({ t: "offer" });
 }
 
-export function newGame(seed: number, rank = 0): State {
+/** Who sets out, how hard a run is to be, and whether it is a procession; `level` is what the first night of one is like. */
+export interface Start { god?: GodId; rank?: number; tour?: boolean; level?: number }
+export function newGame(seed: number, { god = "nezha", rank = 0, tour = false, level = 1 }: Start = {}): State {
   const s: State = {
-    rng: seed | 0, rank, night: 0, crowd: [], turns: 0, played: 0, pushes: 0, spare: 0, hand: [], bag: [], deck: [...STARTERS], laws: {}, troubles: [], passed: false, chain: 0, heat: 0, total: 0, flops: 0, flow: null,
-    phase: "play", offer: [], picks: 1, ask: null, luck: 1, owed: 0, endless: false, tally: { swayed: 0, chain: 0, best: 0, captured: 0, full: 0, flops: 0 },
+    rng: seed | 0, rank, god, home: god, night: 0, level: level - 1, tour: tour ? { stop: 0, leg: -1 } : null, size: SIZES[0], crowd: [], turns: 0, played: 0, pushes: 0, spare: 0, hand: [], bag: [], deck: [...GODS[god].deck], laws: {}, troubles: [], passed: true, chain: 0,
+    heat: 0, total: 0, flops: 0, flow: null, phase: "play", offer: [], picks: 1, ask: null, luck: 1, owed: 0, endless: false, tally: { swayed: 0, chain: 0, best: 0, captured: 0, full: 0, flops: 0 },
   };
   const troubles = shuffle(s, TROUBLE_IDS.filter((t) => t !== "duel"));
   s.troubles = [troubles[0]!, troubles[1]!, "duel", ...troubles.slice(2)];
   dusk(s, []);
   return s;
 }
+/** Takes up a run from the days when there was but one god, and one temple. */
+export const revive = (old: State): State => ("god" in old ? old : { ...(old as State), god: "nezha", home: "nezha", level: (old as State).night, tour: null, size: SIZES[Math.min((old as State).night, LAST_NIGHT) - 1]! + 25 * has(old, "swarm") });
 export const clone = (s: State): State => ({
-  ...s, crowd: s.crowd.map((p) => ({ ...p })), hand: [...s.hand], bag: [...s.bag], deck: [...s.deck], laws: { ...s.laws }, offer: [...s.offer], ask: s.ask && { ...s.ask }, flow: s.flow && { ...s.flow, swayed: { ...s.flow.swayed } }, tally: { ...s.tally },
+  ...s, crowd: s.crowd.map((p) => ({ ...p })), hand: [...s.hand], bag: [...s.bag], deck: [...s.deck], laws: { ...s.laws }, tour: s.tour && { ...s.tour }, offer: [...s.offer], ask: s.ask && { ...s.ask }, flow: s.flow && { ...s.flow, swayed: { ...s.flow.swayed } }, tally: { ...s.tally },
 });
 export const canPlay = (s: State, hand: number, seat: number) => s.phase === "play" && s.turns > 0 && hand < s.hand.length && !!s.crowd[seat] && s.crowd[seat]!.kind !== "guard" && !s.crowd[seat]!.boss;
 
@@ -615,6 +669,13 @@ export function step(s: State, a: Action): Event[] {
       s.endless = true;
       // Whoever got this far sets out again with every chance there is.
       s.flops = 0;
+      present(s, ev);
+      break;
+    case "visit":
+      if (s.phase !== "travel" || !s.tour) return ev;
+      // Fashions stay behind with the people who made them. At a new temple everything begins anew, with two gifts to start from.
+      Object.assign(s, { god: a.god, laws: {}, deck: [...GODS[a.god].deck], bag: [], luck: 1, picks: 2, level: Math.max(0, s.level - 3) });
+      s.tour = { stop: s.tour.stop + 1, leg: -1 };
       present(s, ev);
       break;
     case "stake": {
