@@ -30,6 +30,8 @@ export class Hud {
   /** Step of splendour the gauge stands on. */
   private step = 0;
   private anchor: number | null = null;
+  /** Who is lit up for somebody who learns. */
+  private beacon: number | null = null;
   private clock = 0;
 
   constructor(private stage: Stage) {
@@ -205,6 +207,28 @@ export class Hud {
     this.bubble.classList.toggle("on", !!html);
     if (html && this.bubble.innerHTML !== html) this.bubble.innerHTML = html;
   }
+  /** Somebody at your side says what to do, and lights up the one thing it takes. `card` is a place in the hand. */
+  coach(o: { i: number; n: number; title: string; text: string; wants: "seat" | "card" | "rest"; card: number; seat: number | null } | null) {
+    const el = $("#coach");
+    this.beacon = o?.seat ?? null;
+    $("#beacon").hidden = this.beacon === null;
+    el.hidden = !o;
+    document.body.dataset.lesson = o?.wants ?? "";
+    [...this.cards.children].forEach((e, i) => e.classList.toggle("wanted", i === o?.card));
+    if (o) el.innerHTML = `<div><b>${o.title}</b><span class="steps" aria-label="第 ${o.i + 1} 步，共 ${o.n} 步">${Array.from({ length: o.n }, (_, i) => `<i class="${i < o.i ? "done" : i === o.i ? "now" : ""}"></i>`).join("")}</span></div><p>${o.text}</p><button>跳過教學</button>`;
+  }
+  /** That was something else than what was asked for. */
+  nudge() {
+    $("#coach").animate([{ translate: "0" }, { translate: "-0.6rem" }, { translate: "0.6rem" }, { translate: "-0.3rem" }, { translate: "0" }], 320);
+  }
+  /** While what was asked for takes its course, the same voice says what there is to see. */
+  watch(text: string | null) {
+    this.beacon = null;
+    $("#beacon").hidden = true;
+    document.body.dataset.lesson = "watch";
+    if (text) $("#coach p").textContent = text;
+    else $("#coach").hidden = true;
+  }
   say(text: string | null) {
     const el = $("#say");
     el.classList.toggle("on", !!text);
@@ -227,6 +251,11 @@ export class Hud {
     if (this.anchor !== null && innerWidth > innerHeight) {
       const [x, y] = st.spot(this.anchor, 0.8), w = this.bubble.offsetWidth, h = this.bubble.offsetHeight, off = st.grain * 1.1 + 16, right = x + off + w < innerWidth - 8;
       this.bubble.style.transform = `translate(${right ? x + off : x - off - w}px, ${Math.max(8, Math.min(innerHeight - h - 8, y - h / 2))}px)`;
+    }
+    if (this.beacon !== null) {
+      const [x, y] = st.spot(this.beacon, 0.5), size = st.grain * 1.5, el = $("#beacon");
+      el.style.width = el.style.height = `${size}px`;
+      el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
     }
     const s = this.shown, d = s.target - s.now, soft = Math.min(1, dt * 9);
     s.now = Math.abs(d) < Math.max(0.6, s.target * 0.001) ? s.target : s.now + d * soft;
@@ -251,11 +280,12 @@ export class Hud {
 
   /** Parts of the window the panels cover, for the camera to stay clear of. */
   insets(): Stage["insets"] {
-    const W = innerWidth, H = innerHeight, b = this.board.getBoundingClientRect(), h = $("#hand").getBoundingClientRect();
+    const W = innerWidth, H = innerHeight, b = this.board.getBoundingClientRect(), h = $("#hand").getBoundingClientRect(), coach = $("#coach"), voice = coach.hidden ? 0 : coach.offsetHeight + 8;
     document.body.style.setProperty("--board", `${b.bottom}px`);
-    if (W < H) return { top: b.bottom + 6, bottom: H - h.top + 10, left: 5, right: 5 };
+    document.body.style.setProperty("--under", `${b.bottom + voice}px`);
+    if (W < H) return { top: b.bottom + voice + 6, bottom: H - h.top + 10, left: 5, right: 5 };
     // A low screen has the moves at its side. The crowd is an oval, so what stands in the corners hardly gets in its way.
-    if (H < 560) return { top: 8, bottom: 4, left: b.right - 18, right: W - h.left + 2 };
-    return { top: 14, bottom: H - h.top - 6, left: b.width * 0.5, right: b.width * 0.5 };
+    if (H < 560) return { top: 8 + voice, bottom: 4, left: b.right - 18, right: W - h.left + 2 };
+    return { top: 14 + voice, bottom: H - h.top - 6, left: b.width * 0.5, right: b.width * 0.5 };
   }
 }

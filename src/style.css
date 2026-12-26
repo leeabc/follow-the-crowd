@@ -229,6 +229,27 @@ canvas.ready { opacity: 1 !important; }
 #toast b { font: 900 1.15rem FairSerif, serif; }
 #toast span { color: var(--dim); font-size: 0.88rem; }
 
+/* ---- somebody at your side ---- */
+#coach { position: fixed; z-index: 7; left: 50%; top: calc(0.9rem + var(--safe-t)); width: min(28rem, calc(100vw - 38rem)); transform: translateX(-50%); padding: 0.7rem 1.2rem 0.65rem; border-radius: 1rem; background: linear-gradient(#fff4dc, #ffd592); color: #3a1405; box-shadow: 0 0.6rem 1.8rem rgb(6 2 14 / 0.55), 0 0 2rem rgb(255 190 90 / 0.4); animation: coach-in 0.35s cubic-bezier(0.2, 1.2, 0.4, 1); }
+@keyframes coach-in { from { opacity: 0; transform: translate(-50%, -1rem); } }
+#coach div { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; }
+#coach b { font: 900 1.3rem/1.4 FairSerif, serif; }
+#coach p { font-size: 1rem; line-height: 1.5; text-wrap: pretty; }
+#coach button { margin-top: 0.15rem; padding: 0.2rem 0; font-size: 0.82rem; color: #8a4a1c; text-decoration: underline; text-underline-offset: 0.2em; }
+.steps { display: inline-flex; gap: 0.3rem; }
+.steps i { width: 0.55rem; height: 0.55rem; border-radius: 50%; background: rgb(110 50 10 / 0.22); }
+.steps .done { background: #d9822b; }
+.steps .now { background: #d3321f; box-shadow: 0 0 0 2px rgb(211 50 31 / 0.3); }
+#beacon { position: fixed; z-index: 2; left: 0; top: 0; pointer-events: none; border-radius: 50%; border: 3px solid #fff3c4; box-shadow: 0 0 1.4rem rgb(255 210 110 / 0.95), inset 0 0 1.2rem rgb(255 210 110 / 0.5); animation: beacon 0.7s infinite alternate ease-in-out; }
+@keyframes beacon { from { opacity: 0.6; } to { opacity: 1; } }
+/* Only what is asked for can be used, and everything else steps back. */
+[data-lesson="seat"] .card:not(.wanted), [data-lesson="card"] .card:not(.wanted), [data-lesson="rest"] .card, [data-lesson="seat"] #rest, [data-lesson="card"] #rest { opacity: 0.34; pointer-events: none; }
+[data-lesson="card"] .card.wanted, [data-lesson="rest"] #rest { box-shadow: 0 0 0 3px #fff3c4, 0 0 1.8rem rgb(255 210 110 / 0.85); }
+[data-lesson]:not([data-lesson=""]) #stall { display: none; }
+.gist { display: grid; gap: 0.6rem; width: 100%; text-align: left; }
+.gist li { padding: 0.7rem 1rem; border-radius: 0.8rem; background: rgb(0 0 0 / 0.24); color: var(--dim); }
+.gist b { display: block; font: 900 1.15rem/1.5 FairSerif, serif; color: var(--gold); }
+
 /* ---- phases ---- */
 [data-phase="title"] :is(#board, #hand), [data-phase="boot"] :is(#board, #hand), [data-phase="end"] :is(#board, #hand), [data-phase="ask"] :is(#board, #hand) { opacity: 0; pointer-events: none; }
 [data-phase="choose"] #hand { opacity: 0; pointer-events: none; transform: translate(-50%, 3rem); }
@@ -252,7 +273,8 @@ canvas.ready { opacity: 1 !important; }
 .logo { font-size: clamp(4.4rem, 10vw, 8.6rem); line-height: 1.05; letter-spacing: 0.06em; background: linear-gradient(#fff3d3, #ffb04a 48%, #ff4f3a); background-clip: text; -webkit-background-clip: text; color: transparent; filter: drop-shadow(0 0.2rem 0.9rem rgb(0 0 0 / 0.7)); }
 .pitch { margin: 0.9rem 0 2rem; font-size: 1.15rem; line-height: 1.75; text-shadow: 0 1px 0.6rem #000; }
 .menu { display: grid; gap: 0.65rem; width: min(19rem, 100%); }
-.menu .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; }
+.menu .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+.menu .three .btn { padding-inline: 0.3rem; }
 .rank { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; text-align: center; }
 .rank small { color: var(--dim); display: block; font-size: 0.78rem; }
 .menu .btn span { display: grid; justify-items: center; line-height: 1.3; }
@@ -389,7 +411,7 @@ canvas.ready { opacity: 1 !important; }
   .card.held { transform: translateY(-0.45rem); }
   [data-phase="choose"] #hand { transform: translateY(4rem); }
   #say { top: auto; bottom: calc(12.4rem + var(--safe-b)); font-size: 0.95rem; }
-  #chain { top: calc(var(--board, 8rem) + 0.3rem); right: 1rem; }
+  #chain { top: calc(var(--under, 8rem) + 0.3rem); right: 1rem; }
   #chain b { font-size: 4rem; }
   #chain em { font-size: 1.3rem; }
   #cry { left: 0.8rem; top: 42%; font-size: 4rem; }
@@ -411,7 +433,11 @@ canvas.ready { opacity: 1 !important; }
   #herald { top: 34%; }
   #herald span { padding-inline: 1.2rem; font-size: 0.95rem; }
   /* Out of the way of the finger, right under the panel of the night. */
-  #bubble { left: 0.5rem; right: 0.5rem; top: calc(var(--board, 8rem) + 0.4rem); width: auto; max-width: none; padding: 0.45rem 0.8rem; }
+  #coach { left: 0.5rem; right: 0.5rem; top: calc(var(--board, 8rem) + 0.4rem); width: auto; transform: none; padding: 0.5rem 0.9rem 0.45rem; }
+  #coach b { font-size: 1.15rem; }
+  #coach p { font-size: 0.94rem; }
+  @keyframes coach-in { from { opacity: 0; transform: translateY(-1rem); } }
+  #bubble { left: 0.5rem; right: 0.5rem; top: calc(var(--under, 8rem) + 0.4rem); width: auto; max-width: none; padding: 0.45rem 0.8rem; }
   .ring { width: 2.5rem; height: 2.5rem; }
   #bubble .now, #bubble .go { display: inline-block; border: 0; margin: 0.15rem 0.8rem 0 0; padding: 0; }
   #screen[data-kind="title"] { align-content: space-between; justify-items: center; text-align: center; padding: calc(2rem + var(--safe-t)) 1.5rem calc(1.4rem + var(--safe-b)); background: linear-gradient(rgb(16 8 30 / 0.72), transparent 34%, transparent 58%, rgb(16 8 30 / 0.84)); }
@@ -469,6 +495,7 @@ canvas.ready { opacity: 1 !important; }
   .pitch { margin: 0.4rem 0 0.9rem; }
   .asking { gap: 0.5rem; padding-block: 0.7rem; }
   .menu { gap: 0.45rem; }
+  #coach { width: calc(100vw - 31rem); top: 0.5rem; padding: 0.4rem 0.9rem; }
   /* The panel is too narrow here for the lamps beside the heat; its colour says the same. */
   #stars { display: none; }
   .menu.gods { width: 25rem; }
