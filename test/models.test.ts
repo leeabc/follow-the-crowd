@@ -6,6 +6,7 @@ import { MODELS } from "../src/gfx/models.ts";
 import { CAST } from "../src/gfx/models/people.ts";
 import { reach, square, newGame } from "../src/rules.ts";
 import { layout } from "../src/view/yard.ts";
+import { EMBLEMS, LENT } from "../src/view/emblems.ts";
 import { diagram } from "../src/view/icons.ts";
 
 const built = (name: string, sight?: Sight) => {
@@ -29,10 +30,14 @@ test("every model can be built, on a desk and for a phone, and refers to no corn
 test("people are light, and lighter still from afar, but everyone keeps their height", () => {
   for (const name of CAST) {
     const near = built(name), far = built(name, { least: 0.032, lean: Math.PI });
-    expect(near.index.length / 3, name).toBeLessThan(1300);
-    expect(far.index.length / 3, name).toBeLessThan(650);
+    expect(near.index.length / 3, name).toBeLessThan(name === "prince" ? 7000 : 1300);
+    expect(far.index.length / 3, name).toBeLessThan(name === "prince" ? 3500 : 650);
     expect(Math.abs(far.max[1] - near.max[1]), name).toBeLessThan(0.06);
   }
+});
+
+test("whatever an act brings along, or shows on its card, is a model", () => {
+  for (const name of [...LENT, ...Object.values(EMBLEMS).flatMap((e) => e.mesh ?? [])]) expect(MODELS[name], name).toBeDefined();
 });
 
 test("whatever stands on the square is a model, and nothing stands in the crowd", () => {
@@ -47,10 +52,10 @@ test("whatever stands on the square is a model, and nothing stands in the crowd"
   }
 });
 
-test("the little map of a move shows as many people as it sways", () => {
+test("the little map of an act shows as many people as it sways", () => {
   const s = newGame(1);
   s.night = 8;
-  s.crowd = Array.from({ length: square(s).x.length }, () => ({ kind: "plain" as const, act: 0 as const, warm: 0, sworn: false, mate: -1, boss: false }));
+  s.crowd = Array.from({ length: square(s).x.length }, () => ({ kind: "plain" as const, act: 0 as const, warm: 0, mate: -1, boss: false }));
   const middle = square(s).at.get(64 * 128 + 64)!;
-  for (const id of MOVE_IDS) if (id !== "twin") expect(diagram(id).split('class="sure"').length - 1, id).toBe(reach(s, id, middle).length);
+  for (const id of MOVE_IDS) if (id !== "twin" && id !== "palanquin") expect(diagram(id).split('class="sure"').length - 1, id).toBe(reach(s, id, middle).who.length);
 });

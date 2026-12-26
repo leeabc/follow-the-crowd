@@ -22,7 +22,7 @@ export interface Save {
   daily: { date: string; night: number; heat: number; won: boolean } | null;
 }
 
-const KEY = "crowd.v1";
+const KEY = "crowd.v2";
 const fresh: Save = { bestNight: 0, bestHeat: 0, open: 0, rank: 0, secrets: [], met: [], tips: [], sfx: true, music: true, fast: false, calm: false, run: null, runDaily: null, daily: null };
 
 function load(): Save {

@@ -22,12 +22,12 @@ export interface Frame extends Scene {
   solo: boolean;
 }
 
-export const FOLK_FLOATS = 24, MARK_FLOATS = 8, MAX_MARKS = 1400;
+export const FOLK_FLOATS = 28, MARK_FLOATS = 8, MAX_MARKS = 1400;
 /** The most who can stand on the square, and all who are around it. */
-export const MAX_FOLK = 640;
+export const MAX_FOLK = 360;
 /** The sheet of light on the ground. */
 export const LAMPS: Board = { cols: 56, rows: 56, width: 64, height: 64, flat: true, fade: 0.55 };
-const PERSON: VertexLayout = { stride: FOLK_FLOATS * 4, instanced: true, attributes: [[4, "float32x4", 0], [5, "float32x4", 16], [6, "float32x4", 32], [7, "float32x4", 48], [8, "float32x4", 64], [9, "float32x4", 80]] };
+const PERSON: VertexLayout = { stride: FOLK_FLOATS * 4, instanced: true, attributes: [[4, "float32x4", 0], [5, "float32x4", 16], [6, "float32x4", 32], [7, "float32x4", 48], [8, "float32x4", 64], [9, "float32x4", 80], [10, "float32x4", 96]] };
 const SPOT: VertexLayout = { stride: MARK_FLOATS * 4, instanced: true, attributes: [[0, "float32x4", 0], [1, "float32x4", 16]] };
 
 /** Room for grains on a machine on a desk and on one in the hand. */
@@ -55,7 +55,7 @@ export class Engine extends Renderer {
     const solid = { targets: ["hdr"], samples: MANY, depth: { write: true, test: true } } as const, O = OWN;
     this.own = {
       clouds: gpu.pipeline({ shader: O.clouds, targets: ["rgba8"] }), back: gpu.pipeline({ shader: O.back, ...solid }), ground: gpu.pipeline({ shader: O.ground, ...solid, strip: true }),
-      mark: gpu.pipeline({ shader: O.mark, buffers: [SPOT], ...solid, depth: { write: false, test: true }, blend: "add", strip: true }),
+      mark: gpu.pipeline({ shader: O.mark, buffers: [SPOT], ...solid, depth: { write: false, test: true }, blend: "over", strip: true }),
       folk: gpu.pipeline({ shader: O.folk, buffers: [MESH, PERSON], ...solid }), folkCaster: gpu.pipeline({ shader: O.folkCaster, buffers: [MESH, PERSON], fs: null, depth: { write: true, test: true, bias: [3, 1.5] } }),
       haze: gpu.pipeline({ shader: O.haze, targets: ["rgba16f"] }),
     };
@@ -101,7 +101,7 @@ export class Engine extends Renderer {
   private people(p: Pass, pipe: Pipeline, shadow: boolean) {
     const many = this.now.bins.reduce((sum, b) => sum + b.n, 0) > MANY_FOLK;
     this.now.bins.forEach(({ n }, i) => {
-      const m = n ? this.meshes.get(many || shadow ? far(CAST[i]!) : CAST[i]!) : null;
+      const name = CAST[i]!, m = n ? this.meshes.get(name !== "prince" && (many || shadow) ? far(name) : name) : null;
       // Eyes and buttons cast no shadow that anybody could see.
       if (m) p.use(pipe).push("P", m.paint).mesh([m.vertices, this.folk[i]!], m.index).draw(shadow ? m.cuts.at(-1)! : m.count, n);
     });

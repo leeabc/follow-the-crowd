@@ -1,21 +1,28 @@
 import { expect, test } from "bun:test";
-import { ASK_EVERY, ASK_FROM, CUPS, FLOPS, HAND, LAST_NIGHT, LAW_IDS, MOVE_IDS, RUNGS, SHARES, SIZES, STARTERS, TURNS } from "../src/content.ts";
+import { ASK_EVERY, ASK_FROM, CUPS, DEBUT, FLOPS, FULL, HAND, KINDS, LAST_NIGHT, LAW_IDS, LAWS, MOVE_IDS, PUSHES, RUNGS, SIZES, STARTERS, TURNS } from "../src/content.ts";
 import type { Kind, LawId } from "../src/content.ts";
-import { canPlay, canRest, circle, clone, glimpse, goalOf, needs, newGame, reach, shareOf, square, step, tally, turnsOf } from "../src/rules.ts";
+import { almost, canPlay, cells, circle, clone, crewOf, glimpse, goalOf, newGame, reach, shareOf, square, step, troubleOf, turnsOf } from "../src/rules.ts";
 import type { Event, State } from "../src/rules.ts";
 
 /** Tonight's square with nobody special on it. */
 function plain(night = 1, kind: Kind = "plain"): State {
   const s = newGame(1);
   s.night = night;
-  const n = square(s).x.length;
-  s.crowd = Array.from({ length: n }, () => ({ kind, act: 0, warm: 0, sworn: false, mate: -1, boss: false }));
-  s.hand = ["clap", "clap", "clap"];
+  s.crowd = Array.from({ length: square(s).x.length }, () => ({ kind, act: 0, warm: 0, mate: -1, boss: false }));
+  s.hand = ["stomp", "stomp", "stomp"];
   s.turns = TURNS;
+  s.pushes = 0;
   return s;
 }
 const middle = (s: State) => square(s).at.get((0 + 64) * 128 + 0 + 64)!;
 const all = <T extends Event["t"]>(ev: Event[], t: T) => ev.filter((e): e is Extract<Event, { t: T }> => e.t === t);
+const play = (s: State, seat: number, hand = 0) => step(s, { t: "play", hand, seat });
+/** Lets every act run its course without a push. */
+function whole(s: State, seat: number, hand = 0) {
+  const ev = play(s, seat, hand);
+  while (s.phase === "push") ev.push(...step(s, { t: "let" }));
+  return ev;
+}
 /** The evening of any night, with whatever else is said to be so. */
 function evening(night: number, seed = 1, more: Partial<State> = {}): State {
   const s = newGame(seed);
@@ -23,10 +30,11 @@ function evening(night: number, seed = 1, more: Partial<State> = {}): State {
   step(s, { t: "take", i: 0 });
   return s;
 }
+const anybody = (s: State) => s.crowd.findIndex((p) => p.kind !== "guard" && !p.boss);
 /** The state a run is in when the gods may be asked. */
 function asking(seed = 1, flops = 0): State {
   const s = Object.assign(evening(ASK_FROM, seed), { turns: 1, heat: 1e12, flops });
-  step(s, { t: "play", hand: 0, seat: s.crowd.findIndex((p) => p.kind !== "guard") });
+  whole(s, anybody(s));
   return s;
 }
 
@@ -38,98 +46,149 @@ test("neighbours know each other, and nobody has more than six", () => {
   });
 });
 
-test("people follow exactly when enough neighbours do", () => {
+test("people dance exactly when the cells at their feet are full", () => {
   for (const [kind, n] of [["kid", 1], ["easy", 2], ["plain", 3], ["stiff", 4], ["elder", 5]] as const) {
     const s = plain(1, "guard"), seat = middle(s), near = square(s).near[seat]!;
     s.crowd[seat]!.kind = kind;
     for (const i of near) s.crowd[i]!.kind = "elder";
-    expect(needs(s, seat)).toBe(n);
-    s.hand = ["whisper"];
+    expect(cells(s, seat)).toEqual({ need: n, have: 0 });
+    s.hand = ["lantern"];
     for (let already = 0; already < 6; already++) {
       const next = clone(s);
       near.slice(0, already).forEach((i) => (next.crowd[i]!.act = 1));
-      expect(glimpse(next, 0, near[already]!)[1]?.includes(seat) ?? false, `${kind} with ${already + 1}`).toBe(already + 1 >= n);
+      expect(cells(next, seat).have).toBe(already);
+      expect(glimpse(next, { t: "play", hand: 0, seat: near[already]! })!.beats[1]?.includes(seat) ?? false, `${kind} with ${already + 1}`).toBe(already + 1 >= n);
     }
   }
 });
 
-test("later beats are worth more, and all the heat of a night is accounted for", () => {
-  const s = plain(1, "kid"), before = clone(s), ev = step(s, { t: "play", hand: 0, seat: middle(s) }), waves = all(ev, "wave");
-  expect(waves.length).toBeGreaterThan(3);
-  waves.forEach((w, i) => i > 1 && expect(w.heat / w.who.length).toBeGreaterThan(waves[i - 1]!.heat / waves[i - 1]!.who.length));
-  expect(waves.reduce((n, w) => n + w.who.length, 0)).toBe(before.crowd.length);
-  const more = all(ev, "share")[0]!.heat;
-  expect(waves.reduce((n, w) => n + w.heat, 0) + more).toBe(s.total);
-  expect(all(ev, "share")[0]!.times).toBe(SHARES.at(-1)!.times);
+test("once an act is over nobody is left standing with all cells lit", () => {
+  for (let seed = 1; seed < 60; seed++) {
+    const s = evening(1 + (seed % 14), seed, { pushes: 0 });
+    s.pushes = 0;
+    play(s, anybody(s));
+    // The rival has had his turn by now, and those he took back do not count as standing.
+    if (s.phase === "play") s.crowd.forEach((p, i) => !p.act && p.kind !== "guard" && p.kind !== "rebel" && expect(cells(s, i, 1, 0).have, KINDS[p.kind].name).toBeLessThan(cells(s, i, 1, 0).need));
+  }
+});
+
+test("heat is the crowd times the chain, and nothing else is added", () => {
+  for (let seed = 1; seed < 40; seed++) {
+    const s = evening(1 + (seed % 12), seed);
+    let heat = 0;
+    for (const e of whole(s, anybody(s))) if (e.t === "score") {
+      expect(e.heat).toBe(Math.round(e.crew * e.chain * e.times.reduce((n, x) => n * x.by, 1)));
+      heat += e.heat;
+    }
+    expect(s.heat).toBe(heat);
+  }
+});
+
+test("a whole square that dances counts double", () => {
+  const s = plain(1, "kid"), n = s.crowd.length, score = all(play(s, middle(s)), "score")[0]!;
+  expect(score.full).toBe(true);
+  expect(score.crew).toBe(n);
+  expect(score.times).toEqual([{ why: "all", by: FULL }]);
+  expect(s.tally.full).toBe(1);
 });
 
 test("what is foreseen is what happens", () => {
-  for (let seed = 1; seed < 30; seed++) {
-    const s = newGame(seed), seat = s.crowd.findIndex((p, i) => i > 30 && p.kind !== "guard"), seen = glimpse(s, 0, seat), was = clone(s), waves = all(step(s, { t: "play", hand: 0, seat }), "wave").filter((w) => w.act === 1);
-    expect(was.crowd.every((p) => p.act !== 1)).toBe(true);
-    seen.forEach((who, i) => who.length && expect(waves[i]?.who.toSorted()).toEqual(who.toSorted()));
+  for (let seed = 1; seed < 40; seed++) {
+    const s = evening(1 + (seed % 12), seed), seat = s.crowd.findIndex((p, i) => i > 15 && p.kind !== "guard" && !p.boss && p.act !== 1), seen = glimpse(s, { t: "play", hand: 0, seat })!, waves = all(play(s, seat), "wave").filter((w) => w.act === 1);
+    seen.beats.forEach((who, i) => expect(waves[i]?.who.toSorted()).toEqual(who.toSorted()));
+    if (seen.ends) expect(waves.length).toBe(seen.beats.length);
   }
 });
 
 test("a glimpse changes nothing", () => {
-  const s = newGame(3), was = JSON.stringify(s);
-  s.hand.forEach((_, i) => glimpse(s, i, 40, 9));
+  const s = evening(5, 3), was = JSON.stringify(s);
+  s.hand.forEach((_, hand) => glimpse(s, { t: "play", hand, seat: 40 }, 9));
   expect(JSON.stringify(s)).toBe(was);
 });
 
-test("every move sways whom its text says, and nobody twice", () => {
-  const s = plain(8), seat = middle(s), size: Partial<Record<string, number>> = { clap: 7, vow: 7, wave: 9, dash: 9, whisper: 1, hype: 1, stars: 7, horn: 19, drum: 3, call: 1, turn: 1 };
+test("every act gets hold of as many as its text says, nobody twice, and never of the rival", () => {
+  const s = plain(8), seat = middle(s), size: Partial<Record<string, number>> = { stomp: 7, crackers: 9, rockets: 8, drum: 1, hops: 9, wheel: 12, lion: 7, dragon: 15, bass: 19, twin: 14, lantern: 1, thread: 9 };
   for (const id of MOVE_IDS) {
-    const who = reach(s, id, seat);
+    const { who } = reach(s, id, id === "twin" ? 20 : seat);
     expect(new Set(who).size, id).toBe(who.length);
     if (size[id]) expect(who.length, id).toBe(size[id]!);
   }
-  expect(reach(s, "twin", 3).length).toBeGreaterThan(8);
-  s.crowd[circle(square(s), seat, 4).at(-1)!]!.kind = "kid";
-  expect(reach(s, "call", seat).length).toBe(2);
+  expect(reach(s, "drum", seat).warmed).toHaveLength(19);
+  const boss = square(s).near[seat]![0]!;
+  Object.assign(s.crowd[boss]!, { act: 2, boss: true });
+  for (const id of MOVE_IDS) expect(reach(s, id, seat).who, id).not.toContain(boss);
+  expect(canPlay(s, 0, boss)).toBe(false);
+});
+
+test("rockets look for the willing and the lion for the stubborn", () => {
+  const s = plain(8, "stiff"), seat = middle(s), near = circle(square(s), seat, 2).slice(1);
+  near.slice(0, 5).forEach((i) => (s.crowd[i]!.kind = "kid"));
+  near.slice(5, 9).forEach((i) => (s.crowd[i]!.kind = "elder"));
+  for (const i of near.slice(0, 5)) expect(reach(s, "rockets", seat).who).toContain(i);
+  for (const i of near.slice(5, 9)) expect(reach(s, "lion", seat).who).toContain(i);
 });
 
 test("a couple follows across any distance", () => {
-  const s = plain(3), a = middle(s), b = 0;
+  const s = plain(4), a = middle(s), b = 0;
   Object.assign(s.crowd[a]!, { kind: "pair", mate: b });
   Object.assign(s.crowd[b]!, { kind: "pair", mate: a });
-  step(s, { t: "play", hand: 0, seat: a });
-  expect(s.crowd[b]!.act === 1 || shareOf(s) < 1).toBe(true);
-  const s2 = plain(3);
-  Object.assign(s2.crowd[a]!, { kind: "pair", mate: b });
-  Object.assign(s2.crowd[b]!, { kind: "pair", mate: a });
-  expect(glimpse(s2, 0, a)[1]).toContain(b);
+  expect(glimpse(s, { t: "play", hand: 0, seat: a })!.beats[1]).toContain(b);
 });
 
 test("rebels follow the few and not the many", () => {
   const s = plain(3, "guard"), seat = middle(s), near = square(s).near[seat]!;
   s.crowd[seat]!.kind = "rebel";
   for (const i of near) s.crowd[i]!.kind = "elder";
-  s.hand = ["whisper"];
-  expect(glimpse(s, 0, near[0]!)[1]).toEqual([seat]);
+  s.hand = ["lantern"];
+  expect(glimpse(s, { t: "play", hand: 0, seat: near[0]! })!.beats[1]).toEqual([seat]);
   for (const i of near.slice(0, 3)) s.crowd[i]!.act = 1;
-  expect(glimpse(s, 0, near[4]!)[1]).toBeUndefined();
+  expect(glimpse(s, { t: "play", hand: 0, seat: near[4]! })!.beats[1]).toBeUndefined();
 });
 
-test("winning over the rival sets his people free", () => {
-  const s = plain(3, "kid"), seat = middle(s);
-  Object.assign(s.crowd[seat]!, { kind: "plain", act: 2, boss: true });
-  for (const i of square(s).near[seat]!) s.crowd[i]!.act = 2;
-  const ev = step(s, { t: "play", hand: 0, seat });
-  expect(all(ev, "capture")).toHaveLength(1);
-  expect(s.crowd.some((p) => p.boss || p.act === 2)).toBe(false);
-  expect(s.tally.captured).toBe(1);
+test("the rival gives up once four around him dance with you, and his people are free", () => {
+  const s = plain(3), seat = middle(s), near = square(s).near[seat]!;
+  Object.assign(s.crowd[seat]!, { act: 2, boss: true });
+  for (const i of near.slice(0, 3)) s.crowd[i]!.act = 1;
+  s.crowd[near[4]!]!.act = 2;
+  s.hand = ["lantern"];
+  const ev = play(s, near[3]!), [capture] = all(ev, "capture");
+  expect(capture).toEqual({ t: "capture", seat, lost: [near[4]!] });
+  expect(all(ev, "boost").some((b) => b.why === "boss")).toBe(true);
+  expect(s.crowd.some((p) => p.boss)).toBe(false);
 });
 
-test("a night may end early only once there is heat enough", () => {
-  const s = plain(3);
-  expect(canRest(s)).toBe(false);
-  expect(step(s, { t: "rest" })).toEqual([]);
-  s.played = 1;
-  s.heat = goalOf(s);
-  const { heat } = tally(s);
-  expect(all(step(s, { t: "rest" }), "dawn")[0]!.heat).toBe(heat);
+test("a push is offered only where one neighbour is missing, carries the chain on, and is used up", () => {
+  let pushed = 0;
+  for (let seed = 1; seed < 80; seed++) {
+    const s = evening(2 + (seed % 8), seed);
+    expect(s.pushes).toBe(PUSHES);
+    play(s, anybody(s));
+    if (s.phase !== "push") continue;
+    pushed++;
+    const after: State = s, who = almost(s), chain = s.flow!.chain, dancing = s.crowd.filter((p) => p.act === 1).length;
+    expect(who.length).toBeGreaterThan(0);
+    for (const i of who) expect(cells(s, i).need - cells(s, i).have).toBe(1);
+    expect(step(clone(s), { t: "push", seat: s.crowd.findIndex((p) => p.act === 1) })).toEqual([]);
+    const next = clone(s), ev = step(next, { t: "push", seat: who[0]! });
+    expect(all(ev, "wave")[0]).toMatchObject({ beat: chain + 1, who: [who[0]!] });
+    if (next.night === s.night && next.phase !== "choose") expect(next.pushes).toBe(PUSHES - 1);
+    // Whoever lets it be keeps the push, and what has been won.
+    step(s, { t: "let" });
+    if (after.phase === "play") expect(s.pushes).toBe(PUSHES);
+    expect(s.crowd.filter((p) => p.act === 1).length).toBeLessThanOrEqual(dancing);
+  }
+  expect(pushed).toBeGreaterThan(20);
+});
+
+test("a night is over as soon as it is hot enough, and acts to spare become pushes", () => {
+  const s = plain(2);
+  s.heat = goalOf(s) - 1;
+  const ev = play(s, middle(s));
+  expect(all(ev, "dawn")[0]).toMatchObject({ spare: 2 });
+  expect(all(ev, "rival")).toHaveLength(0);
   expect(s.phase).toBe("choose");
+  step(s, { t: "take", i: s.offer.findIndex((o) => o.id !== "hand" && o.id !== "cheer") });
+  expect(s.pushes).toBe(PUSHES + 2);
 });
 
 test("three cold nights end a run, and no more than three", () => {
@@ -140,20 +199,31 @@ test("three cold nights end a run, and no more than three", () => {
     else {
       s.heat = 0;
       s.turns = 1;
-      s.crowd.forEach((p) => (p.act = 0));
-      s.crowd.forEach((p) => (p.kind = "elder"));
-      s.hand[0] = "whisper";
-      n += all(step(s, { t: "play", hand: 0, seat: 0 }), "flop").length;
+      s.crowd.forEach((p) => Object.assign(p, { act: 0, kind: "elder", boss: false }));
+      s.hand[0] = "lantern";
+      n += all(whole(s, 0), "flop").length;
     }
   }
   expect(n).toBe(FLOPS);
-  expect(step(s, { t: "play", hand: 0, seat: 0 })).toEqual([]);
+  expect(play(s, 0)).toEqual([]);
+});
+
+test("nobody is met, and nothing offered about them, before the night they first come", () => {
+  for (let seed = 1; seed < 30; seed++) for (let night = 1; night < LAST_NIGHT; night++) {
+    const s = evening(night, seed);
+    // Only a patrol brings its guards along before their time.
+    for (const p of s.crowd) if (p.kind !== "guard" || troubleOf(s) !== "patrol") expect(DEBUT[p.boss ? "boss" : p.kind] ?? 1).toBeLessThanOrEqual(night);
+    for (const k of Object.keys(DEBUT) as (Kind | "boss")[]) if (DEBUT[k] === night) expect(s.crowd.filter((p) => (k === "boss" ? p.boss : p.kind === k)).length, k).toBeGreaterThan(0);
+    s.heat = goalOf(s);
+    whole(s, anybody(s));
+    for (const o of s.offer) if (o.t === "law" && LAWS[o.id].who) expect(DEBUT[LAWS[o.id].who!]!).toBeLessThanOrEqual(night + 1);
+  }
 });
 
 test("the gods are asked late, never put the last chance at stake, and never end a run", () => {
   for (let seed = 1; seed < 200; seed++) {
     const early = Object.assign(evening(ASK_FROM - ASK_EVERY + (seed % ASK_EVERY), seed), { turns: 1, heat: 1e12 });
-    step(early, { t: "play", hand: 0, seat: early.crowd.findIndex((p) => p.kind !== "guard") });
+    whole(early, anybody(early));
     expect(early.phase).not.toBe("ask");
     const a = asking(seed, seed % FLOPS), { stakes } = a.ask!, i = seed % stakes.length;
     expect(stakes.length).toBeGreaterThan(1);
@@ -197,49 +267,52 @@ test("the blocks fall as often as they say, a yes raises all heat for good, and 
 });
 
 test("a run never gets stuck, however many fashions it has", () => {
-  const s = evening(40, 11, { deck: [...STARTERS, ...MOVE_IDS], laws: Object.fromEntries(LAW_IDS.map((id) => [id, id === "charm" ? 5 : 3])) });
+  const s = evening(40, 11, { deck: [...STARTERS, ...MOVE_IDS], laws: Object.fromEntries(LAW_IDS.map((id) => [id, id === "charm" ? 5 : LAWS[id].max])) });
   for (let k = 0; k < 6; k++) {
     s.heat = 1e15;
-    s.turns = 1;
-    step(s, { t: "play", hand: 0, seat: s.crowd.findIndex((p) => p.kind !== "guard") });
+    whole(s, anybody(s));
     if (s.phase === "ask") step(s, { t: "stake", i: null });
     expect(s.phase).toBe("choose");
     expect(s.offer.length).toBeGreaterThan(0);
     step(s, { t: "take", i: 0 });
-    expect(["play"]).toContain(s.phase);
+    expect(s.phase).toBe("play");
     expect(s.hand.length).toBeGreaterThanOrEqual(HAND);
   }
 });
 
-test("runs are the same for the same seed, survive being saved, and winning leads on into endless nights", () => {
-  const play = (save: boolean) => {
+test("runs are the same for the same seed, survive being saved at any moment, and winning leads on into endless nights", () => {
+  const go = (save: boolean) => {
     let s = newGame(77);
-    for (let k = 0; k < 400 && s.phase !== "over" && s.night < LAST_NIGHT + 3; k++) {
+    for (let k = 0; k < 900 && s.phase !== "over" && s.night < LAST_NIGHT + 3; k++) {
       if (save) s = JSON.parse(JSON.stringify(s)) as State;
       if (s.phase === "won") step(s, { t: "onward" });
       else if (s.phase === "choose") step(s, { t: "take", i: k % s.offer.length });
       else if (s.phase === "ask") step(s, { t: "stake", i: null });
+      else if (s.phase === "push") step(s, k % 3 ? { t: "push", seat: almost(s)[0]! } : { t: "let" });
       else {
-        const seat = s.crowd.findIndex((p, i) => i > (k * 37) % s.crowd.length && p.act !== 1 && p.kind !== "guard");
-        s.heat += 1e9;
-        step(s, { t: "play", hand: 0, seat: canPlay(s, 0, seat) ? seat : s.crowd.findIndex((p) => p.kind !== "guard") });
+        s.heat += k % 2 ? 1e9 : 0;
+        play(s, s.crowd.findIndex((_, i) => i >= (k * 37) % s.crowd.length && canPlay(s, 0, i)));
       }
     }
     return s;
   };
-  const a = play(false);
-  expect(JSON.stringify(play(true))).toBe(JSON.stringify(a));
+  const a = go(false);
+  expect(JSON.stringify(go(true))).toBe(JSON.stringify(a));
   expect(a.endless).toBe(true);
   expect(a.night).toBeGreaterThan(LAST_NIGHT);
   expect(a.crowd.length).toBeGreaterThan(SIZES.at(-1)! * 0.9);
+  expect(shareOf(a)).toBeGreaterThanOrEqual(0);
 });
 
 test("a fashion that asks for nothing else always helps", () => {
-  // Off the centre, so that the wave grows unevenly and reaches the edge late.
-  const base = plain(8, "kid"), seat = 3, heat = (laws: Partial<Record<LawId, number>>) => {
+  const base = plain(8, "easy"), heat = (laws: Partial<Record<LawId, number>>) => {
     const t = clone(base);
     t.laws = laws;
-    return all(step(t, { t: "play", hand: 0, seat }), "wave").reduce((n, w) => n + w.heat, 0);
+    return all(whole(t, 3), "score")[0]!.heat;
   };
-  for (const id of ["echo", "loud", "spark", "gossip", "charm", "boom", "edge"] as const) expect(heat({ [id]: 1 }), id).toBeGreaterThan(heat({}));
+  for (const id of ["echo", "spark", "gossip", "charm", "boom", "edge", "full"] as const) expect(heat({ [id]: 1 }), id).toBeGreaterThan(heat({}));
+  const kids = plain(8, "kid");
+  play(kids, 3);
+  kids.laws.kids = 1;
+  expect(crewOf(kids)).toBeGreaterThan(kids.crowd.length * 1.9);
 });

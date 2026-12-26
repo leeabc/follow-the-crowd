@@ -1,14 +1,14 @@
 import { grid, pauseAudio, playMood, prepareAudio, setCrowd, setVolumes, sfx, unlockAudio } from "./audio.ts";
-import { ASK_EVERY, ASK_FROM, CUPS, FLOPS, KIND_IDS, LAST_NIGHT, LAWS, MAX_RANK, MOVES, RANK_STEP, RUNGS, SECRETS } from "./content.ts";
+import { ASK_EVERY, ASK_FROM, CUPS, FLOPS, GLORY, gloryOf, KIND_IDS, KINDS, LAST_NIGHT, LAWS, MAX_RANK, MOVE_IDS, MOVES, RANK_STEP, RUNGS, SECRETS } from "./content.ts";
 import type { Kind, SecretId } from "./content.ts";
 import { Director } from "./director.ts";
 import { open as openGpu } from "@leeabc/engine";
 import { GLSL } from "./gfx/glsl.ts";
-import { canPlay, canRest, circle, glimpse, goalOf, newGame, square, step, troubleOf } from "./rules.ts";
+import { almost, cells, glimpse, goalOf, newGame, square, step } from "./rules.ts";
 import type { Action, Event, Stake, State } from "./rules.ts";
 import { firstTime, persist, save, today } from "./save.ts";
 import { $, fmt, Hud } from "./view/hud.ts";
-import { diagram, ICON } from "./view/icons.ts";
+import { diagram, ICON, ring } from "./view/icons.ts";
 import { about } from "./view/people.ts";
 import { Stage } from "./view/stage.ts";
 
@@ -34,13 +34,13 @@ try {
 const hud = new Hud(stage), director = new Director(stage, hud);
 const screen = $("#screen"), toast = $("#toast"), finger = $("#finger"), canvas = stage.canvas;
 
-type Phase = "boot" | "title" | "play" | "busy" | "choose" | "ask" | "end";
+type Phase = "boot" | "title" | "play" | "push" | "busy" | "choose" | "ask" | "end";
 let phase: Phase = "boot";
 let run: State | null = null;
 let daily: string | null = null;
 /** Secrets first found during this run, listed on the end screen. */
 let found: SecretId[] = [];
-/** The move in hand, and the person it is aimed at. */
+/** The act in hand, and the person it is aimed at. */
 let held = 0;
 let over: number | null = null;
 
@@ -128,44 +128,47 @@ function ready() {
   held = Math.min(held, s.hand.length - 1);
   applySettings();
   hud.sync(s, goalOf(s), held);
-  hud.rest(canRest(s));
   enter("play");
-  hud.say(advice(s));
+  if (!save.tips.includes("play")) {
+    // Somebody a good act may begin with. The camera is still settling when the crowd has just come.
+    const good = best(s.crowd.map((_, seat) => ({ t: "play" as const, hand: held, seat })));
+    setTimeout(() => phase === "play" && over === null && !run?.played && point(good), 700);
+    hud.say("點一個人，跳過去！");
+  } else if (s.night === 1 && s.played === 1 && firstTime("chain")) hud.say("格子快滿的人在抖腳。從他們旁邊下手，連鎖更長。");
+  else hud.say(null);
 }
-function advice(s: State): string | null {
-  const first = s.night === 1 && !s.played;
-  // The camera is still settling when the crowd has just come.
-  if (first && !save.tips.includes("play")) setTimeout(() => phase === "play" && over === null && !run?.played && point(square(s).at.get(64 * 128 + 64) ?? 0), 900);
-  if (first && firstTime("tap")) return "點一個人，看看誰會跟著他做。";
-  if (s.night === 1 && s.played === 1 && firstTime("late")) return "越晚跟的人，熱度越高。連鎖越長越好。";
-  if (s.night === 1 && s.played === 2 && firstTime("almost")) return "腳下有圈圈在閃的人，只差一個人就會跟。";
-  if (s.night === 2 && !s.played && firstTime("light")) return "衣服越亮越容易跟，越暗越難。";
-  if (s.night === 3 && !s.played && firstTime("boss")) return "紫色的是對手。他身邊有 4 個人跟你，他就投降。";
-  if (canRest(s) && firstTime("rest")) return "熱度夠了。可以收場，也可以再衝。";
-  if (s.night === 2 && s.played === 1 && firstTime("share")) return "收場時越多人在跟，熱度乘越多倍。";
-  if (s.night === 4 && !s.played && firstTime("trouble")) return "每四個晚上，會有一次特別的狀況。";
-  return null;
+/** Where an act or a push would set off the most, as far as anybody can see. */
+function best(of: Parameters<typeof glimpse>[1][]) {
+  const s = run!, worth = of.map((a) => glimpse(s, a)?.beats.reduce((n, who, k) => n + who.length * (k + 1), 0) ?? -1);
+  return of[worth.indexOf(Math.max(...worth))]!.seat;
+}
+/** The chain is about to break, and somebody may be pushed. */
+function stalled(s: State) {
+  applySettings();
+  over = null;
+  enter("push");
+  if (firstTime("push")) point(best(almost(s).map((seat) => ({ t: "push", seat }))));
 }
 
-/** Shows whom a move would sway if it began here. */
+/** Shows whom an act or a push would get going if it began here, and sends the Prince there. */
 function aim(seat: number | null, tapped = false) {
-  const s = run;
+  const s = run, { people } = stage, push = phase === "push";
   if (seat === over && !tapped) return;
   over = seat;
-  const { people } = stage;
-  if (!s || seat === null || phase !== "play" || !s.hand[held]) {
+  if (!s || seat === null || !(push || phase === "play") || !s.hand.length) {
     people.hint = null;
     return hud.note(null);
   }
   point(null);
-  const p = s.crowd[seat]!, k = about(p.kind, p.boss), ok = canPlay(s, held, seat), beats = ok ? glimpse(s, held, seat) : [], dark = troubleOf(s) === "dark", move = s.hand[held]!;
-  const warmed = move === "hype" ? circle(square(s), seat, 2) : [], now = beats[0]?.length ?? 0, later = beats.slice(1).map((w) => w.length);
-  people.hint = { seat, beats, warmed, ok };
-  if (ok) sfx.hover(Math.min(1, later.reduce((a, b) => a + b, 0) / 14));
-  const mate = p.mate >= 0 ? s.crowd[p.mate] : null;
-  hud.note(`<b>${k.name}</b>${p.act === 1 ? `<i>正在跟你</i>` : p.act === 2 && !p.boss ? `<i class="bad">跟著對手</i>` : ""}<p>${k.rule}</p>` +
-    (ok ? `<p class="now">${MOVES[move].name}：帶動 ${now} 人${dark ? "，後面看不清楚" : later.length ? `，接著 ${later.join("、")} 人…` : "，沒有人接著跟"}</p>` : `<p class="down">不能從他開始</p>`) +
-    (mate && mate.act !== 1 && ok ? `<p>另一半也會跟</p>` : "") + (tapped && ok ? `<p class="go">再點一次就開始</p>` : ""), seat);
+  const p = s.crowd[seat]!, k = about(p.kind, p.boss), at = people.list[seat]!, seen = glimpse(s, push ? { t: "push", seat } : { t: "play", hand: held, seat }), { need, have } = cells(s, seat), shut = p.kind === "rebel" && have > 2;
+  people.hint = { seat, beats: seen?.beats ?? [], warmed: seen?.warmed ?? [], ok: !!seen };
+  people.post.x = at.hx;
+  people.post.z = at.hz;
+  const now = seen?.beats[0]?.length ?? 0, more = seen && (seen.beats.length > 1 || seen.chain > 1 || seen.ends);
+  if (seen) sfx.hover(Math.min(1, seen.beats.slice(1).reduce((n, who) => n + who.length, 0) / 14));
+  const state = p.act === 1 ? `<i>在跳了</i>` : p.kind === "guard" ? "" : stage.people.dark ? "" : shut ? `<i class="bad">太多人跳，他不跟</i>` : `<i>還差 ${Math.max(1, need - have)} 個</i>`;
+  hud.note(`<div class="who">${p.act === 1 || p.kind === "guard" ? "" : ring(need, stage.people.dark ? 0 : have, p.boss ? "#8a6bff" : KINDS[p.kind].c)}<p><b>${k.name}</b>${state}<span>${k.rule}</span></p></div>` +
+    (seen ? `<p class="now">${push ? "推他" : `${MOVES[s.hand[held]!].name}：先帶 ${now} 人`}${more ? `，連鎖 <b>${seen.chain}</b>${seen.ends ? "" : " 以上"}` : ""}</p>` : `<p class="down">不能從他開始</p>`) + (tapped && seen && !push ? `<p class="go">再點一次就跳</p>` : ""), seat);
 }
 function pick(i: number) {
   if (!run?.hand[i]) return;
@@ -177,29 +180,29 @@ function pick(i: number) {
   aim(seat);
 }
 
+/** Carries out one decision and shows what comes of it. */
 async function act(a: Action) {
   const s = run;
-  if (!s || phase !== "play") return;
-  const goal = goalOf(s);
-  director.note(s);
-  const events = step(s, a);
+  if (!s || !(phase === "play" || phase === "push")) return;
+  const goal = goalOf(s), left = s.turns - 1, events = step(s, a);
   if (!events.length) return void sfx.nope();
   if (a.t === "play") firstTime("play");
   over = null;
   hud.note(null);
-  hud.say(s.night > 1 && firstTime("hurry") ? "點一下畫面，動作會走快一點。" : null);
-  hud.rest(false);
+  hud.say(null);
   point(null);
+  director.resume();
   enter("busy");
   remember();
-  sfx.drop();
-  // The hand shows at once that the move is spent, but not yet what comes of it.
+  // It shows at once that the act is spent, but not yet what comes of it.
   hud.hold(null);
+  hud.left(left, s.pushes);
   await director.play(events, s);
   reveal(events);
   if (run !== s) return;
   switch (s.phase) {
     case "play": return ready();
+    case "push": return stalled(s);
     case "ask": return ask(s);
     case "choose": return choose(s);
     default: return finish(s, goal);
@@ -214,13 +217,13 @@ function choose(s: State) {
   hud.flops(s.flops);
   enter("choose");
   playMood("choose", s.night);
-  const cold = s.heat < goalOf(s), left = FLOPS - s.flops;
+  const cold = s.heat < goalOf(s), left = FLOPS - s.flops, tier = gloryOf(s.heat, goalOf(s));
   open("choose", `
-    <h2 class="${cold ? "bad" : ""}">${cold ? "冷場了" : "散場了"}</h2>
+    <h2 class="${cold ? "bad" : ""}">${cold ? "冷場了" : tier > 1 ? GLORY[tier - 1]!.name : "散場了"}</h2>
     <p class="sub">${cold ? `再冷場 ${left} 次，就沒有人要來了。` : ""}選一樣，帶進第 ${s.night + 1} 晚。</p>
     <div class="choices">${s.offer.map((o, i) => (o.t === "law"
       ? `<button class="choice" data-do="take" data-i="${i}"><span class="seal" aria-hidden="true">${LAWS[o.id].name[0]}</span><small>風潮${s.laws[o.id] ? `　已有 ${s.laws[o.id]}` : ""}</small><b>${LAWS[o.id].name}</b><p>${LAWS[o.id].text}</p></button>`
-      : `<button class="choice move" data-do="take" data-i="${i}"><span class="seal">${diagram(o.id)}</span><small>新招式 ×2</small><b>${MOVES[o.id].name}</b><p>${MOVES[o.id].text}</p></button>`)).join("")}</div>`);
+      : `<button class="choice move" data-do="take" data-i="${i}"><span class="seal"><canvas width="240" height="240" data-who="${o.id}"></canvas>${diagram(o.id)}</span><small>新招式 ×2</small><b>${MOVES[o.id].name}</b><p>${MOVES[o.id].text}</p></button>`)).join("")}</div>`);
   sfx.offer();
   void stage.pace.adapt();
 }
@@ -242,7 +245,6 @@ async function nightOf(s: State, fresh: boolean) {
   director.aimFor(goalOf(s));
   held = 0;
   hud.sync(s, goalOf(s), null);
-  hud.rest(false);
   frame();
   await stage.tween(0.22, (k) => (stage.fade = 1 - k));
   void stage.tween(0.5, (k) => (stage.fade = k));
@@ -250,18 +252,39 @@ async function nightOf(s: State, fresh: boolean) {
   else {
     stage.show(s, false);
     director.begin(s, goalOf(s));
-    director.hint(s);
   }
   if (run !== s) return;
+  if (firstTime("how")) await card(`<h2>你是三太子</h2>${HOW}`, "開始跳");
   // Whoever has never been seen before is introduced.
-  const here = new Set<Kind | "boss">(s.crowd.map((p) => (p.boss ? "boss" : p.kind)));
-  for (const who of here) if (who === "boss" ? firstTime("met-boss") : !save.met.includes(who)) {
+  for (const who of new Set<Kind | "boss">(s.crowd.map((p) => (p.boss ? "boss" : p.kind)))) if (who === "boss" ? firstTime("met-boss") : !save.met.includes(who)) {
     if (who !== "boss") save.met.push(who);
-    if (s.night > 1) hud.guest(who);
+    if (s.night === 1 || run !== s) continue;
+    const boss = who === "boss", k = about(boss ? "plain" : who, boss);
+    director.point(s.crowd.flatMap((p, i) => (p.boss === boss && (boss || p.kind === who) ? [i] : [])));
+    sfx.offer();
+    await card(`<div class="face"><canvas width="240" height="240" data-who="${who}"></canvas><p><small>今晚新來的</small><b>${k.name}</b>${who === "guard" ? "" : ring(boss ? 4 : KINDS[who].needs, 0, boss ? "#8a6bff" : KINDS[who].c)}<span>${k.rule}</span></p></div>`, "知道了");
   }
   persist();
-  ready();
+  if (run !== s) return;
+  if (s.phase !== "push") return ready();
+  await director.play([{ t: "stall", who: almost(s) }], s);
+  stalled(s);
 }
+/** A card to be read before anything goes on. */
+let read = () => {};
+async function card(html: string, go: string) {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  read = resolve;
+  open("card", `<div class="sheet">${html}<button class="btn go big" data-do="read">${go}</button></div>`);
+  await promise;
+  close();
+}
+/** The whole game in three pictures. */
+const HOW = `<ol class="how">
+  <li><canvas width="240" height="240" data-who="stomp"></canvas><p><b>點一個人，跳過去</b>落地把身邊的人震起來，他們就開始跳。</p></li>
+  <li><span class="rings">${ring(1, 1, KINDS.kid.c)}${ring(2, 1, KINDS.easy.c)}${ring(3, 1, KINDS.plain.c)}</span><p><b>腳下有幾格，就等幾個人</b>旁邊有人跳，格子就亮。全亮，他也跟著跳。</p></li>
+  <li><span class="formula"><b>人氣</b>×<b>連鎖</b></span><p><b>越多人跳、連得越長，熱度越高</b>用完招式以前，熱度夠了就過關。</p></li>
+</ol>`;
 
 // ---- asking the gods ----
 
@@ -321,6 +344,7 @@ async function plead(a: Action) {
   stage.view = "play";
   stage.show(s, false);
   stage.people.list = [];
+  stage.people.post.seen = false;
   choose(s);
 }
 
@@ -337,9 +361,9 @@ function finish(s: State, goal: number) {
     persist();
     playMood(won ? "title" : "end");
     open("end", `
-      <h2>${won ? "整座城都在跟你" : s.night > LAST_NIGHT ? `第 ${s.night} 晚，大家回家了` : `第 ${s.night} 晚，沒有人來了`}</h2>
+      <h2>${won ? "整座城都在跳" : s.night > LAST_NIGHT ? `第 ${s.night} 晚，大家回家了` : `第 ${s.night} 晚，沒有人來了`}</h2>
       ${opened || (won ? `<p class="sub">接下來沒有終點，要的熱度會越來越高。第 ${ASK_FROM} 晚起，每 ${ASK_EVERY} 晚可以擲筊。</p>` : `<p class="sub">最後一晚 ${fmt(s.heat)}／${fmt(goal)} 熱度</p>`)}
-      <div class="tally"><div><b>${fmt(s.total)}</b><span>一共的熱度</span></div><div><b>${s.tally.chain}</b><span>最長的連鎖</span></div><div><b>${fmt(s.tally.swayed)}</b><span>帶動的人</span></div><div><b>${s.tally.full}</b><span>全場都跟</span></div></div>
+      <div class="tally"><div><b>${fmt(s.total)}</b><span>一共的熱度</span></div><div><b>${s.tally.chain}</b><span>最長的連鎖</span></div><div><b>${fmt(s.tally.swayed)}</b><span>帶動的人</span></div><div><b>${s.tally.full}</b><span>全場一起跳</span></div></div>
       ${found.length ? `<p class="sub">這局發現：${found.map((id) => SECRETS[id].name).join("、")}</p>` : ""}
       <div class="ends">${won ? `<button class="btn go big" data-do="onward">繼續下去</button>` : `<button class="btn go big" data-do="again">再來一次</button>`}<button class="btn big" data-do="title">回標題</button></div>`);
   });
@@ -372,13 +396,13 @@ function resume() {
   found = [];
   close();
   director.halt();
-  if (s.phase === "play") return void nightOf(s, false);
+  if (s.phase === "play" || s.phase === "push") return void nightOf(s, false);
   stage.view = "play";
   stage.show(s, false);
   hud.sync(s, goalOf(s), null);
   director.begin(s, goalOf(s));
   if (s.phase === "ask") return ask(s);
-  if (s.phase === "choose") return (stage.people.list = []), choose(s);
+  if (s.phase === "choose") return (stage.people.list = []), (stage.people.post.seen = false), choose(s);
   finish(s, goalOf(s));
 }
 
@@ -400,6 +424,8 @@ function title() {
   stage.cups = null;
   stage.view = "title";
   stage.show(idle, false);
+  // You stand in front of them all.
+  Object.assign(stage.people.post, { x: 0, z: stage.people.round[1] + 1.2, size: 1.75 });
   stage.trouble = null;
   stage.hour = 0.12;
   stage.lamps = stage.fade = 1;
@@ -412,7 +438,7 @@ function title() {
 function welcome() {
   const kept = save.run, done = save.daily?.date === today() ? save.daily : null;
   open("title", `
-    <div><h1 class="logo">從眾</h1><p class="pitch">廣場上的人，都在看別人怎麼做。<br>你先做，他們就會跟。</p></div>
+    <div><h1 class="logo">從眾</h1><p class="pitch">你是電音三太子。<br>跳進人群，帶全場一起跳。</p></div>
     <div><div class="menu">
       ${kept ? `<button class="btn go big" data-do="resume">繼續第 ${kept.night} 晚</button><button class="btn" data-do="start">重新開始</button>` : `<button class="btn go big" data-do="start">開始</button>`}
       ${save.open ? `<div class="rank"><button class="btn round" data-do="easier" aria-label="降低難度">−</button><span>難度 <b>${save.rank}</b><small>${save.rank ? `每晚要的熱度多 ${Math.round((RANK_STEP ** save.rank - 1) * 100)}%` : "原本的樣子"}</small></span><button class="btn round" data-do="harder" aria-label="提高難度">＋</button></div>` : ""}
@@ -429,19 +455,20 @@ async function stir(px: number, py: number) {
   const s = idle, { people } = stage, seat = stage.seatAt(px, py, true) ?? square(s).at.get(64 * 128 + 64)!;
   if (s.crowd[seat]!.act === 1) return;
   stirring = true;
-  s.hand = [(["clap", "horn", "stars", "vow"] as const)[Math.floor(Math.random() * 4)]!];
+  s.hand = [MOVE_IDS[Math.floor(Math.random() * MOVE_IDS.length)]!];
   s.turns = 9;
+  s.pushes = 0;
   director.aimFor(Infinity);
   director.note(s);
   const events = step(s, { t: "play", hand: 0, seat });
   await director.play(events.filter((e) => e.t === "move" || (e.t === "wave" && e.act === 1)), s);
+  hud.settle();
   sfx.cheer(0.8);
-  people.react("cheer", 0, 0, 60, 2);
   if (phase === "title") for (let i = 0; i < 4; i++) void stage.wait(i * 0.25).then(() => (sfx.firework(), stage.rocket([1.6, 0.8 + i * 0.3, 0.6 + i * 0.4], 1)));
   await pause(4);
   if (phase === "title" && idle === s) {
     people.leave(s.crowd.map((_, i) => i));
-    s.crowd.forEach((p) => (p.act = 0));
+    s.crowd.forEach((p) => Object.assign(p, { act: 0, warm: 0 }));
     s.phase = "play";
     stage.party = stage.glory = 0;
     setCrowd(0, 0);
@@ -457,9 +484,9 @@ function folk() {
   const known = (id: Kind | "boss") => (id === "boss" ? save.tips.includes("met-boss") : save.met.includes(id)), list = ([...KIND_IDS, "boss"] as const).filter((id) => !here || here.has(id));
   open("sheet", `<div class="sheet"><button class="btn round x" data-do="back" aria-label="關閉">${ICON.close}</button>
     ${run ? `<h2>今晚有誰</h2>` : `<div class="tabs"><button class="btn" aria-selected="true">人物</button><button class="btn" data-do="secrets">祕密 ${save.secrets.length}／${Object.keys(SECRETS).length}</button></div>`}
-    <p>衣服越亮越容易跟，越暗越難。</p>
+    <p>腳下有幾格，就要等幾個人跳。</p>
     <ul class="folk">${list.map((id) => (known(id) || here
-      ? `<li><canvas width="240" height="240" data-who="${id}"></canvas><div><b>${about(id === "boss" ? "plain" : id, id === "boss").name}${here ? `<i>${here.get(id)} 人</i>` : ""}</b>${about(id === "boss" ? "plain" : id, id === "boss").rule}</div></li>`
+      ? `<li><canvas width="240" height="240" data-who="${id}"></canvas><div><b>${about(id === "boss" ? "plain" : id, id === "boss").name}${here ? `<i>${here.get(id)} 人</i>` : ""}</b>${about(id === "boss" ? "plain" : id, id === "boss").rule}</div>${id === "guard" ? "" : ring(id === "boss" ? 4 : KINDS[id].needs, 0, id === "boss" ? "#8a6bff" : KINDS[id].c)}</li>`
       : `<li class="no"><span></span><div><b>？</b>還沒遇過</div></li>`)).join("")}</ul></div>`);
 }
 function secrets() {
@@ -470,7 +497,8 @@ const SWITCHES = { sfx: "音效", music: "音樂", fast: "動作快一點", calm
 function settings() {
   open("sheet", `<div class="sheet"><button class="btn round x" data-do="back" aria-label="關閉">${ICON.close}</button><h2>設定</h2>
     <div>${(Object.keys(SWITCHES) as (keyof typeof SWITCHES)[]).map((id) => `<button class="toggle" data-do="switch" data-id="${id}" aria-pressed="${save[id]}">${SWITCHES[id]}</button>`).join("")}</div>
-    <ol class="how"><li>選一招，點一個人，從他開始。</li><li>身邊夠多人跟，下一個人就會跟。越晚跟的人，熱度越高。</li><li>收場時越多人在跟，熱度乘越多倍。</li><li>紫色的對手會搶人。讓他身邊 4 個人跟你，他就投降。</li><li>每晚的熱度要夠，不夠就冷場。冷場三次就結束。</li></ol>
+    ${HOW}
+    <ul class="more"><li>連鎖快斷時，可以推人一把，讓它接下去。</li><li>紫色的對手會搶人，招式打不動他。讓他身邊 4 個人跟你跳，他就投降。</li><li>熱度不夠就冷場，冷場三次就結束。</li></ul>
     ${run ? `<div class="foot"><button class="btn" data-do="title">存檔，回標題</button><button class="btn" data-do="again">放棄，重新開始</button></div>` : ""}</div>`);
 }
 
@@ -479,6 +507,7 @@ const DO: Record<string, (e: HTMLElement) => void> = {
   again: () => begin(daily),
   daily: () => begin(today()),
   resume,
+  read: () => read(),
   title,
   onward,
   folk,
@@ -507,13 +536,14 @@ const DO: Record<string, (e: HTMLElement) => void> = {
 let press: { x: number; y: number; moved: boolean; sure: boolean } | null = null;
 /** Neighbours closer than this many pixels are hard to tell apart with a fingertip. */
 const FINE = 44;
-const playing = () => phase === "play" && !screen.classList.contains("on");
+const playing = () => (phase === "play" || phase === "push") && !screen.classList.contains("on");
 /** Under a fingertip nothing can be seen, so what is dragged floats above it. */
-const under = (e: PointerEvent, dragged: boolean) => stage.seatAt(e.clientX, e.clientY - (dragged && e.pointerType !== "mouse" ? 46 : 0), e.pointerType !== "mouse");
+const under = (e: PointerEvent, dragged: boolean) => stage.seatAt(e.clientX, e.clientY - (dragged && e.pointerType !== "mouse" ? 46 : 0), e.pointerType !== "mouse" || phase === "push", phase === "push" ? stage.people.asked : null);
+const go = (seat: number) => void act(phase === "push" ? { t: "push", seat } : { t: "play", hand: held, seat });
 
 $("#cards").addEventListener("pointerdown", (e) => {
   const card = (e.target as HTMLElement).closest<HTMLElement>(".card");
-  if (card && playing()) pick(Number(card.dataset.i));
+  if (card && phase === "play" && playing()) pick(Number(card.dataset.i));
 });
 window.addEventListener("pointermove", (e) => {
   if (!playing()) return;
@@ -536,21 +566,23 @@ canvas.addEventListener("pointerdown", (e) => {
   press = { x: e.clientX, y: e.clientY, moved: false, sure: seat !== null && seat === over };
   if (press.sure) return;
   aim(seat, true);
-  // Where people stand close together the camera bends over them, and stays there until the move is made.
-  stage.bend(seat !== null && stage.grain < FINE ? seat : null);
+  // Where people stand close together the camera bends over them, and stays there until the act is on.
+  if (phase === "play") stage.bend(seat !== null && stage.grain < FINE ? stage.people.list[seat]! : null);
 });
 canvas.addEventListener("pointerup", (e) => {
   const p = press, at = stage.g.pick(e.clientX, e.clientY, 0.4, true);
   press = null;
   if (!playing()) return;
+  // Those who may be pushed are few and stand in the light, so one tap will do.
+  if (phase === "push") return void (over !== null && under(e, false) === over && go(over));
   const beast = under(e, false) === null || e.pointerType === "mouse" ? stage.people.beastAt(at[0], at[2]) : null;
   if (beast) {
     sfx.chirp(beast);
     if (beast === "cat") learn("cat");
     if (under(e, false) === null) return;
   }
-  // There is no taking back a move, so a tap first shows what it would do.
-  if (over !== null && (e.pointerType === "mouse" ? under(e, false) === over : p?.sure && !p.moved)) void act({ t: "play", hand: held, seat: over });
+  // There is no taking back an act, so a tap first shows what it would do.
+  if (over !== null && (e.pointerType === "mouse" ? under(e, false) === over : p?.sure && !p.moved)) go(over);
 });
 window.addEventListener("pointercancel", () => (press = null));
 screen.addEventListener("click", (e) => {
@@ -561,23 +593,27 @@ screen.addEventListener("click", (e) => {
 });
 $("#menu").addEventListener("click", () => playing() && (sfx.page(), settings()));
 $("#folk").addEventListener("click", () => playing() && (sfx.page(), folk()));
-$("#rest").addEventListener("click", () => playing() && void act({ t: "rest" }));
+$("#let").addEventListener("click", () => phase === "push" && playing() && (sfx.click(), void act({ t: "let" })));
 
 /** Someone steered to with the arrow keys. */
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (screen.classList.contains("on")) return void (["sheet"].includes(screen.dataset.kind!) && DO.back!(screen));
-    if (playing()) settings();
+    if (phase === "push" && playing()) void act({ t: "let" });
+    else if (playing()) settings();
     return;
   }
   const s = run;
   if (!playing() || !s) return;
   const way = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[e.key], n = Number(e.key);
-  if (n >= 1 && n <= s.hand.length) return pick(n - 1);
-  if (e.key === "r" || e.key === "R") return void (canRest(s) && act({ t: "rest" }));
-  if ((e.key === "Enter" || e.key === " ") && document.activeElement?.tagName !== "BUTTON") return void (over !== null && act({ t: "play", hand: held, seat: over }));
+  if (phase === "play" && n >= 1 && n <= s.hand.length) return pick(n - 1);
+  if ((e.key === "Enter" || e.key === " ") && document.activeElement?.tagName !== "BUTTON") return void (over !== null && go(over));
   if (!way) return;
   e.preventDefault();
+  if (phase === "push") {
+    const all = almost(s), i = over === null ? -1 : all.indexOf(over);
+    return aim(all[(i + (way[0] + way[1] > 0 ? 1 : all.length - 1)) % all.length]!);
+  }
   const { list } = stage.people, from = over === null ? null : list[over]!;
   if (!from) return aim(square(s).at.get(64 * 128 + 64) ?? 0);
   // Whoever stands nearest in that direction.

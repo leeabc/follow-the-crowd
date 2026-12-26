@@ -56,7 +56,7 @@ fn slabs(p: vec2f, size: vec2f) -> vec3f { let r = floor(p.y / size.y); let u = 
   /* A wet floor shows every lamp again, drawn out towards the eye; a dry polished one a little of it. */
   let way = -normalize(V_.xz + 1e-4); let shine = .05 + .6 * damp + .22 * brass; var mirror = vec3f(0.); for (var i = 1; i < 5; i++) { let f = f32(i); mirror += textureSampleLevel(glow, lin, (p + way * f * 1.1 + N.xz * 1.8) * F.board.xy + .5, 0.).rgb * (.42 / f); }
   col += mirror * shine * (.04 + .96 * pow(1. - saturate(dot(N, V_)), 4.)) * 1.7;
-  for (var i = 0; i < 4; i++) { let k = G.pulse[i]; if (k.w <= 0.) { continue; } let d = length(p - k.xy) - k.z; let wave = exp(-d * d * 1.8) * 1.1 + exp(-max(0., -d) * .55) * step(d, 0.) * .16; col += G.tone[i].rgb * wave * k.w * (alb * 2.4 + .10) * (.55 + .8 * step(.45, id) * joint); }
+  for (var i = 0; i < 4; i++) { let k = G.pulse[i]; if (k.w <= 0.) { continue; } let d = length(p - k.xy) - k.z; let wave = exp(-d * d * 2.2) + exp(-max(0., -d) * .8) * step(d, 0.) * .07; col += G.tone[i].rgb * wave * k.w * (alb * 2.4 + .10) * (.55 + .8 * step(.45, id) * joint); }
   /* When it is a real party, slabs light up on their own, never two neighbours in one colour. */
   if (G.party > 0. && inside > .5) { let beat = floor(F.time * 2.); let h = h21(s.yz + beat * 7.); let on = step(1. - .34 * G.party, h) * (1. - fract(F.time * 2.)); let hue = h11(h * 91. + 3.) * 6.2832; col += (1. + cos(vec3f(hue, hue - 2.094, hue + 2.094))) * on * joint * .42 * G.party; }
   /* The town beyond the square lies in the dark. */
@@ -64,29 +64,36 @@ fn slabs(p: vec2f, size: vec2f) -> vec3f { let r = floor(p.y / size.y); let u = 
   return vec4f(grit(enc(max(col, vec3f(0.))), v.at.xy), 1.); }`;
 
 /** Rings, discs and arrows on the ground at people's feet. */
-const MARK = `${HEAD}${FRAME}
+const MARK = `${HEAD}${FRAME}${NOISE}
 struct V { @builtin(position) at: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat, either) c: vec4f, @location(2) @interpolate(flat, either) k: vec2f }
-/* place: x, z, half width, look. */
-@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) at: vec4f, @location(1) c: vec4f) -> V { let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 2. - 1.; return V(F.vp * vec4f(at.x + q.x * at.z, .015 + .004 * at.w, at.y + q.y * at.z, 1.), q, c, vec2f(at.w, at.x + at.y)); }
+/* place: x, z, half width, look. From 8 on a look is a ring of cells: eight for each there is, and one for each that is lit. */
+@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) at: vec4f, @location(1) c: vec4f) -> V { let q = vec2f(f32(i & 1u), f32(i >> 1u)) * 2. - 1.; return V(F.vp * vec4f(at.x + q.x * at.z, .015 + .004 * min(at.w, 6.), at.y + q.y * at.z, 1.), q, c, vec2f(at.w, at.x + at.y)); }
 @fragment fn fs(v: V) -> @location(0) vec4f { let r = length(v.q); let w = fwidth(r) * 1.2; let k = i32(v.k.x + .5); var a = 0.; let T = F.time;
+  /* Cells lie on a dark band of their own, or nobody could tell their colours on a lit floor. */
+  if (k >= 8) { let n = f32(k / 8 - 1); let lit = f32(k % 8); let turn = fract(atan2(v.q.x, v.q.y) / 6.2832 + .5) * n; let i = floor(turn); let on = step(i + .5, lit); let along = (abs(fract(turn) - .5) - .5) / n * 6.2832 * .8; let gap = .10 * step(1.5, n);
+    let edge = max(abs(r - .79) - .13, along + gap); let fill = ss(w, -w, edge); let band = ss(.21 + w, .21 - w, abs(r - .79)); let beat = select(1., .7 + .5 * sin(T * 7.), n - lit < 1.5 && lit > .5);
+    let c = v.c.rgb * v.c.a * beat; return vec4f(enc(c * (fill * mix(.26, 1.25, on) + exp(-max(edge, 0.) * 14.) * .12 * on)), band * .72 * min(1., v.c.a)); }
   switch k {
     case 0: { a = exp(-r * r * 3.2) * ss(1., .6, r); }
     case 1: { a = ss(.10 + w, .10, abs(r - .84)) + exp(-r * r * 3.) * .22; }
     case 2: { let an = atan2(v.q.y, v.q.x); a = ss(.09 + w, .09, abs(r - .84)) * ss(-.2, .2, sin(an * 4. + T * 2.4)) + exp(-r * r * 4.) * .10; }
     case 3: { let l = max(abs(v.q.x), abs(v.q.y)); a = ss(.08 + w, .08, abs(l - .78)) * step(.36, min(abs(v.q.x), abs(v.q.y)) / .78) + exp(-r * r * 3.) * .12; }
     case 4: { a = ss(.05 + w, .05, abs(r - .5 - .42 * fract(T * .9 + v.k.y * .37))) * (1. - fract(T * .9 + v.k.y * .37)); }
+    case 6: { /* the ground has been broken open, and still glows */
+      let an = atan2(v.q.y, v.q.x) + v.k.y; let n = 13.; let j = floor(an / 6.2832 * n + .5); let h = h11(md(j, n) * 7.31 + v.k.y); let bend = ((h - .5) * .6 + (hills(vec3f(r * .8 + h * 5., h * 9., .3)) - .5) * 1.5 * r) / n * 6.2832; let off = abs(an - j / n * 6.2832 - bend) * r; let long = .35 + .62 * h;
+      a = ss(.030 * (1. - r / long) + w, 0., off) * step(r, long) * 1.2 + exp(-r * r * 26.) * .3; }
     default: { a = ss(.055 + w, .055, abs(r - .90)) + ss(.05 + w, .05, abs(r - .66 - .05 * sin(T * 5.))) * .6 + exp(-r * r * 2.) * .35; }
   }
   return vec4f(enc(v.c.rgb * v.c.a * a), 0.); }`;
 
 /** The people and their animals, posed here from a handful of numbers each. */
 const FOLK = `${HEAD}${FRAME}
-struct V { @builtin(position) at: vec4f, @location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) rest: vec3f, @location(3) @interpolate(flat, either) mat: u32, @location(4) @interpolate(flat, either) look: vec4f, @location(5) @interpolate(flat, either) own: vec4f }
+struct V { @builtin(position) at: vec4f, @location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) rest: vec3f, @location(3) @interpolate(flat, either) mat: u32, @location(4) @interpolate(flat, either) look: vec4f, @location(5) @interpolate(flat, either) own: vec4f, @location(6) @interpolate(flat, either) dull: f32 }
 fn rx(a: f32) -> mat3x3f { let s = sin(a); let c = cos(a); return mat3x3f(1., 0., 0., 0., c, s, 0., -s, c); }
 fn ry(a: f32) -> mat3x3f { let s = sin(a); let c = cos(a); return mat3x3f(c, 0., -s, 0., 1., 0., s, 0., c); }
 fn rz(a: f32) -> mat3x3f { let s = sin(a); let c = cos(a); return mat3x3f(c, s, 0., -s, c, 0., 0., 0., 1.); }
-/* at: place, size. turn: yaw, lean forward, lean sideways, crouch. arms: left up and out, right up and out. gait: stride, phase, nod, head turned. look: two lots, how lit, who. own: light carried. */
-@vertex fn vs(@location(0) pos: vec3f, @location(1) nrm: vec4f, @location(2) uv: vec2f, @location(3) tag: vec4f, @location(4) at: vec4f, @location(5) turn: vec4f, @location(6) arms: vec4f, @location(7) gait: vec4f, @location(8) look: vec4f, @location(9) own: vec4f) -> V {
+/* at: place, size. turn: yaw, lean forward, lean sideways, crouch. arms: left up and out, right up and out. gait: stride, phase, nod, head turned. look: two lots, how lit, who. own: light carried. air: thrown over forwards and sideways, stretched, how much they stand back. */
+@vertex fn vs(@location(0) pos: vec3f, @location(1) nrm: vec4f, @location(2) uv: vec2f, @location(3) tag: vec4f, @location(4) at: vec4f, @location(5) turn: vec4f, @location(6) arms: vec4f, @location(7) gait: vec4f, @location(8) look: vec4f, @location(9) own: vec4f, @location(10) air: vec4f) -> V {
   var p = pos; var n = nrm.xyz; let part = u32(tag.y * 255. + .5); let who = u32(look.w + .5); let w = sin(gait.y) * gait.x;
   var h = vec3f(0.); var m = mat3x3f(1., 0., 0., 0., 1., 0., 0., 0., 1.);
   if (who == ${WHO.indexOf("cat")}u || who == ${WHO.indexOf("dog")}u) { let hip = select(${HINGE.cat.toFixed(2)}, ${HINGE.dog.toFixed(2)}, who == ${WHO.indexOf("dog")}u); let paw = part == 6u || part == 7u;
@@ -99,7 +106,9 @@ fn rz(a: f32) -> mat3x3f { let s = sin(a); let c = cos(a); return mat3x3f(c, s, 
       case 5u: { h = vec3f(0., ${HINGE.neck.toFixed(2)}, 0.); m = ry(gait.w) * rx(gait.z); }
       default: {} }
     p = m * (p - h) + h; n = m * n; if (part != 1u && part != 2u) { let b = rz(turn.z) * rx(turn.y); let q = vec3f(0., ${HINGE.hip.toFixed(2)}, 0.); p = b * (p - q) + q; n = b * n; } p.y *= 1. - .3 * turn.w; }
-  let M = ry(turn.x); let q = at.xyz + M * p * at.w; return V(F.vp * vec4f(q, 1.), q, M * n, pos, u32(nrm.w * 127. + .5), look, own); }
+  /* Whoever is thrown into the air turns over about their middle, and is squashed when they land. */
+  let c = vec3f(0., .5, 0.); let tumble = rz(air.y) * rx(air.x); p = tumble * (p - c) + c; n = tumble * n; p *= vec3f(1. - air.z * .5, 1. + air.z, 1. - air.z * .5);
+  let M = ry(turn.x); let q = at.xyz + M * p * at.w; return V(F.vp * vec4f(q, 1.), q, M * n, pos, u32(nrm.w * 127. + .5), look, own, air.w); }
 `;
 const hex = (c: string) => {
   const n = parseInt(c.slice(1), 16);
@@ -108,9 +117,6 @@ const hex = (c: string) => {
 /** Picks one of a few dyes by lot. */
 const dyes = (name: string, colours: readonly string[]) => `fn ${name}(h: f32) -> vec3f { ${colours.slice(0, -1).map((c, i) => `if (h < ${((i + 1) / colours.length).toFixed(3)}) { return ${hex(c)}; }`).join(" ")} return ${hex(colours.at(-1)!)}; }`;
 const DRESSED = `${FOLK}${NOISE}${SKY}${SHADOW}${LIGHT}${PAINT}
-/* Whoever is quick to follow wears light clothes, whoever is slow wears dark ones: the crowd can be read like a map. */
-${dyes("bright", ["#ffe0a3", "#a9ecd4", "#ffc4b0", "#bfe3ff", "#f4f7a8", "#ffd1e6"])}
-${dyes("mid", ["#3f86c9", "#cf6a4a", "#5a9e62", "#c79038", "#8a6fc0", "#3f9aa0", "#c2566e"])}
 ${dyes("legs", ["#2f3b55", "#4a4038", "#23242c", "#5a5a60", "#3b4a3f"])}
 ${dyes("locks", ["#2a211d", "#382720", "#50342a", "#26242e", "#6b442c"])}
 ${dyes("silk", ["#e8452f", "#f2b134", "#2f8fc4", "#48b07a", "#c0417f", "#f3ead7"])}
@@ -120,15 +126,15 @@ fn fur(dog: bool, h: f32, p: vec3f) -> vec3f { let patchy = step(.18, sin(p.z * 
   if (h < .4) { return vec3f(.62, .38, .14); } if (h < .7) { return mix(pale, vec3f(.26, .12, .05), patchy); } return mix(pale, vec3f(.10, .10, .11), step(.33, p.y)); }
 @fragment fn fs(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f { let N = normalize(v.nrm) * select(-1., 1., front); let V_ = normalize(F.eye - v.pos); let A = P.a[v.mat]; let B = P.b[v.mat]; let ty = u32(B.y + .5); var alb = A.rgb; var emi = vec3f(0.);
   switch u32(B.w + .5) {
-    case ${DYE.bright}u: { alb = bright(v.look.x); } case ${DYE.mid}u: { alb = mid(v.look.x) * .85; } case ${DYE.dark}u: { alb = A.rgb * (.75 + .5 * v.look.x); } case ${DYE.trousers}u: { alb = legs(v.look.y); } case ${DYE.hair}u: { alb = locks(v.look.y); }
+    case ${DYE.dark}u: { alb = A.rgb * (.80 + .4 * v.look.x); } case ${DYE.trousers}u: { alb = legs(v.look.y); } case ${DYE.hair}u: { alb = locks(v.look.y); }
     case ${DYE.blonde}u: { alb = select(select(vec3f(.95, .62, .20), vec3f(1., .28, .55), v.look.y < .66), vec3f(.32, .75, .95), v.look.y < .33); } case ${DYE.cat}u: { alb = fur(false, v.look.y, v.rest); } case ${DYE.dog}u: { alb = fur(true, v.look.y, v.rest); }
     case ${DYE.silk}u: { alb = silk(v.look.x); emi = alb * v.own.rgb * v.look.z * .10; } case ${DYE.couple}u: { alb = select(vec3f(.40, .62, .95), vec3f(1., .42, .55), v.look.x < .5); } default: {}
   }
   if (ty == 9u) { emi += select(A.rgb * B.z, v.own.rgb * v.own.rgb * 1.1 + v.own.rgb * (.45 + 1.6 * v.own.a), B.w > ${DYE.own - 0.5} && B.w < ${DYE.own + 0.5}); }
   if (v.pos.y < 0.) { discard; }
   /* Those who follow stand in a light of their own. */
-  let fr = pow(1. - saturate(dot(N, V_)), 2.5); emi += v.own.rgb * v.look.z * (.02 + .42 * fr + alb * (.10 + .14 * saturate(N.y)));
-  var col = shade(v.pos, N, V_, alb, A.a, B.x, .92, N, shadow(v.pos, N, v.at.xy, .0012), select(.25, 1.2, ty == 12u && B.w > ${DYE.silk - 0.5} && B.w < ${DYE.silk + 0.5}), glowAt(v.pos + N * .25)) + emi;
+  let fr = pow(1. - saturate(dot(N, V_)), 2.5); emi += v.own.rgb * v.look.z * (.03 + .55 * fr + alb * (.24 + .30 * saturate(N.y)));
+  var col = shade(v.pos, N, V_, alb, A.a, B.x, .92, N, shadow(v.pos, N, v.at.xy, .0012), select(.25, 1.2, ty == 12u && B.w > ${DYE.silk - 0.5} && B.w < ${DYE.silk + 0.5}), glowAt(v.pos + N * .25)); col = mix(col, vec3f(dot(col, vec3f(.3, .5, .2))), v.dull * .4) * (1. - .42 * v.dull) + emi;
   return vec4f(enc(max(col, vec3f(0.))), 1.); }`;
 
 /** Light in the haze over a night market: whatever shines below is seen in the air above it. */

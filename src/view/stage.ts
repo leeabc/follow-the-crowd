@@ -3,18 +3,19 @@
  * rules. The director tells it what happens; here is how it moves.
  */
 import { Pace, Sparks } from "@leeabc/engine";
-import type { Draw, Gpu } from "@leeabc/engine";
+import type { Draw, Gpu, Throw } from "@leeabc/engine";
 import { trs } from "@leeabc/engine/math";
 import type { P3 } from "@leeabc/engine/math";
 import { GLORY } from "../content.ts";
-import type { TroubleId } from "../content.ts";
+import type { MoveId, TroubleId } from "../content.ts";
 import { Engine, LAMPS, MOON } from "../gfx/engine.ts";
 import type { Frame } from "../gfx/engine.ts";
 import { CAST } from "../gfx/models/people.ts";
 import type { Who } from "../gfx/models/people.ts";
 import { KEY, lightAt } from "../gfx/nightlight.ts";
 import type { State } from "../rules.ts";
-import { confetti, firework, hue, rain, skyLantern, smoke } from "./magic.ts";
+import { EMBLEMS, LENT } from "./emblems.ts";
+import { confetti, dust, firework, flame, hue, rain, skyLantern, smoke } from "./magic.ts";
 import { People } from "./people.ts";
 import { layout } from "./yard.ts";
 import type { Lamp, Prop } from "./yard.ts";
@@ -29,7 +30,7 @@ export const ease = {
 interface Tween { t: number; time: number; f: (k: number) => void; done: () => void; ease: (k: number) => number }
 /** From high over the crowd to play, low among them for the title, and from the far side of the square with temple and sky for a feast. */
 export type View = "play" | "title" | "feast" | "table";
-const PITCH: Record<View, number> = { play: 0.86, title: 0.2, feast: 0.31, table: 0.27 };
+const PITCH: Record<View, number> = { play: 0.8, title: 0.2, feast: 0.31, table: 0.27 };
 /** Half the angle the shorter side of the picture spans. */
 const HALF = Math.tan(0.235);
 const spring = (v: number, x: number, goal: number, w: number, dt: number): [number, number] => {
@@ -56,6 +57,10 @@ export class Stage {
   /** Lamps burn at this share. */
   lamps = 1;
   calm = false;
+  /** How dark it gets around what is about to happen. */
+  hush = 0;
+  /** What an act has brought along, for as long as it is needed. */
+  readonly lent = new Set<() => Draw[]>();
   insets = { top: 0, right: 0, bottom: 0, left: 0 };
   speed = 1; slow = 1;
   time = 0;
@@ -72,7 +77,7 @@ export class Stage {
   private base = new Float32Array(LAMPS.cols * LAMPS.rows * 4);
   private cam: Shot & { v: Shot } = { pitch: 0.86, d: 40, x: 0, y: 0, z: 0, v: { pitch: 0, d: 0, x: 0, y: 0, z: 0 } };
   /** How closely the camera bends over one place, and which. */
-  private lean = { k: 0, v: 0, on: false, x: 0, z: 0 };
+  private lean = { k: 0, v: 0, to: 0, x: 0, z: 0 };
   private pointer = { x: 0, y: 0, sx: 0, sy: 0 };
   private trauma = 0;
   private push = 0;
@@ -85,6 +90,8 @@ export class Stage {
   private snapped = true;
   private running = false;
   private set = 0;
+  /** The beat of the music that was heard last. */
+  private last = 0;
   private air: TroubleId | null = null;
   private solo = false;
   readonly touched = matchMedia("(pointer: coarse)").matches;
@@ -94,6 +101,7 @@ export class Stage {
     this.pace = new Pace(this.g);
     this.sparks = new Sparks(this.g.swarm);
     this.people = new People(this.sparks);
+    this.people.landed = (x, z) => dust(this.sparks, x, z, 0.05);
     window.addEventListener("pointermove", (e) => {
       if (e.pointerType !== "mouse") return;
       this.pointer.x = (e.clientX / innerWidth) * 2 - 1;
@@ -112,7 +120,8 @@ export class Stage {
     this.furnish();
     this.sparks.clear();
     this.rings = [];
-    this.lean.on = false;
+    this.lean.to = this.hush = 0;
+    this.lent.clear();
     this.party = this.glory = 0;
     if (!enter) this.snapped = true;
   }
@@ -142,10 +151,10 @@ export class Stage {
     }
   }
   /** Seat under a point of the screen. A fingertip is allowed to miss by more than a mouse. */
-  seatAt(px: number, py: number, finger: boolean): number | null {
+  seatAt(px: number, py: number, finger: boolean, of: ReadonlySet<number> | null = null): number | null {
     // People are touched on the chest rather than on their feet.
     const [x, , z] = this.g.pick(px, py, 0.6, true);
-    return this.people.near(x, z, finger ? 2.2 : 1.1);
+    return this.people.near(x, z, finger ? 2.2 : 1.1, of);
   }
   /** Screen position of somebody on the square. */
   spot(seat: number, y = 0.6): [number, number] {
@@ -157,12 +166,11 @@ export class Stage {
     const a = this.g.project([0, 0, 0]), b = this.g.project([1, 0, 0]);
     return Math.abs(b[0] - a[0]);
   }
-  /** Bends over one place so that a fingertip can tell people apart. That place does not move on the screen. */
-  bend(seat: number | null) {
-    const b = seat === null ? null : this.people.list[seat];
-    if (!b) return void (this.lean.on = false);
-    if (!this.lean.on && this.lean.k < 0.02) (this.lean.x = b.x), (this.lean.z = b.z);
-    this.lean.on = true;
+  /** Bends over somebody, all the way or a share of it. Their place does not move on the screen. */
+  bend(b: { hx: number; hz: number } | null, share = 1) {
+    const l = this.lean;
+    l.to = b ? share : 0;
+    if (b && l.k < 0.02) (l.x = b.hx), (l.z = b.hz);
   }
 
   // ---- shaking ----
@@ -255,13 +263,19 @@ export class Stage {
     // Everybody dances to the music that is playing, and not to a clock of their own.
     const { step, wait } = this.clock(), four = people.beat * 4, off = 1 - wait / step - (four % 1), drift = off > 0.5 ? off - 1 : off < -0.5 ? off + 1 : off;
     people.beat += real / (step * 4) + drift * 0.03;
+    const beat = Math.floor(people.beat);
     people.energy = Math.min(1, this.party + this.glory * 0.1);
+    people.party = this.party;
+    people.dark = this.view === "title" || (this.air === "dark" && this.set > 0.5);
+    people.bows = this.g.quality ? (people.list.length > 190 ? 3 : 4) : 2;
     people.rain = this.air === "rain" && this.set > 0.4;
     sparks.update(dt, [0, -1]);
     this.weather(dt);
     this.kindle();
     people.update(dt, this.glow);
     people.murmur(dt);
+    if (!this.solo && !this.cups) this.dazzle(beat !== this.last, dt);
+    this.last = beat;
     this.wonders(dt);
     this.trauma = Math.max(0, this.trauma - real * 1.7);
     this.push *= Math.exp(-real * 7);
@@ -273,7 +287,7 @@ export class Stage {
   }
   /** The lamps' light, a little uneasy, and out when the power is. */
   private kindle() {
-    const on = this.lamps * (this.air === "dark" ? 1 - 0.94 * this.set : 1) * (0.97 + 0.03 * Math.sin(this.time * 7)), { glow, base } = this;
+    const on = this.lamps * (1 - 0.8 * Math.max(this.hush, 0.75 * Math.min(1, this.party * 1.25))) * (this.air === "dark" ? 1 - 0.94 * this.set : 1) * (0.97 + 0.03 * Math.sin(this.time * 7)), { glow, base } = this;
     for (let i = 0; i < glow.length; i++) glow[i] = base[i]! * on;
     if (this.cups) for (const x of [-1.6, 0, 1.6]) for (const z of [-0.8, 1.2]) this.people.shine(glow, x, this.altar + z, [1.5, 0.95, 0.5], 0.9);
   }
@@ -294,6 +308,38 @@ export class Stage {
   private beacon(x: number, z: number, c: P3, a: number) {
     this.sparks.hold("soft", [x, 0.4, z], 3.4, 2, c, 0.16 * a);
   }
+  /** A light drawn out between two places, whichever way it is looked at. */
+  rope(look: Throw["look"], from: P3, to: P3, wide: number, c: P3, a: number, seed = 0.5) {
+    const { g } = this, p = g.project(from), q = g.project(to), dx = p[0] - q[0], dy = q[1] - p[1], deep = (p[2] + q[2]) / 2;
+    if (p[2] > 0.1 && q[2] > 0.1) this.sparks.hold(look, [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2], wide, (Math.hypot(dx, dy) * deep * Math.tan(g.fov / 2)) / innerHeight, c, a, seed, Math.atan2(-dx, dy));
+  }
+  /** Lamps, lasers and fire: the more people dance, the more of them, and always in time. */
+  private dazzle(struck: boolean, dt: number) {
+    const { people, sparks: sp, party, glory } = this, [w, d] = people.round, t = people.beat, wild = Math.min(1, party + glory * 0.06), hush = 1 - this.hush, b = people.prince;
+    if (people.post.seen) for (const x of [b, people.double]) if (x) {
+      flame(sp, x.x, x.y, x.z, Math.random() < dt * 50 ? 1 : 0, -1.2);
+      sp.hold("soft", [x.x, x.y + 0.2, x.z], 1.5, 1.2, [1.6, 0.7, 0.16], 0.16);
+    }
+    if (this.air === "dark" || party < 0.1) return;
+    const lamps = Math.floor(2 + 7 * wild), still = this.calm ? 0.25 : 1;
+    for (let i = 0; i < lamps; i++) {
+      const k = lamps > 1 ? i / (lamps - 1) - 0.5 : 0, sway = still * Math.sin(t * Math.PI * 0.25 + i * 1.7), from: P3 = [k * w * 2.3, 13, -d - 5], to: P3 = [k * w * 1.5 + sway * w * 0.75, 0, d * (0.1 + 0.75 * Math.sin(t * Math.PI * 0.125 * still + i * 2.4))];
+      this.rope("cone", from, to, 2.7, hue(i * 1.3 + Math.floor(t / 4) * 0.9, 0.8), (0.1 + 0.2 * wild) * hush * (0.7 + 0.5 * (1 - (t % 1))), (i * 0.37) % 1);
+    }
+    // Lasers fan out from the temple once half the square is up.
+    if (wild > 0.45) for (let i = 0; i < 10; i++) {
+      const side = i % 2 ? 1 : -1, a = 0.5 * Math.sin(t * Math.PI * 0.25 * still + i) + (i - 4.5) * 0.16;
+      this.rope("streak", [side * (w * 0.7 + 1), 5.5, -d - 5], [side * w * 0.7 - side * Math.sin(a + 0.5) * w * 2.2, 0.4 + 2.6 * Math.abs(Math.sin(t * 0.7 + i)), d * 1.3 * Math.cos(a)], 0.07, i % 2 ? [0.2, 2.6, 1] : [2.6, 0.25, 1.6], (wild - 0.4) * 0.75 * hush);
+    }
+    if (!struck) return;
+    if (party > 0.4) this.punch(0.07 + 0.1 * party);
+    // On the first beat of a bar fire shoots up all round.
+    if (party > 0.55 && !people.asked && Math.floor(t) % 4 === 0) for (const x of [-1, -0.5, 0.5, 1]) for (const z of Math.abs(x) < 1 ? [-1] : [-0.45, 0.5]) {
+      const p: P3 = [x * (w + 0.9), 0.2, z * (d + 0.9)];
+      sp.grains({ at: p, n: 900, spread: 0.2, way: [0, 1], cone: 0.13, depth: 0.15, slow: 4, fast: 9 + 5 * party, life: 0.75, c: [1.5, 0.55, 0.1], to: [1.2, 0.16, 0.02], size: 0.06, weight: -0.15, drag: 2.2 });
+      sp.add({ look: "flare", p: [p[0], 1.2, p[2]], w: 1.6, h: 2.2, life: 0.35, c: [1.6, 0.5, 0.1], a: 0.4 });
+    }
+  }
   /** What goes on by itself around the square, and more of it the better the night is. */
   private wonders(dt: number) {
     if (this.solo || this.cups) return;
@@ -306,7 +352,7 @@ export class Stage {
     }
     if (glory > 1 && often(glory * 0.32)) void this.rocket(glory > 4 || Math.random() < 0.4 ? hue(Math.random() * 6.28) : this.gloryColour(glory), 0.8 + glory * 0.08);
     if (glory > 2 && often(glory * 0.7)) skyLantern(sp, (Math.random() * 2 - 1) * this.people.round[0], (Math.random() * 2 - 1.2) * this.people.round[1]);
-    if (party > 0.9 && often(3)) confetti(sp, (Math.random() * 2 - 1) * this.people.round[0], (Math.random() * 2 - 1) * this.people.round[1], 5, 3);
+    if (party > 0.7 && often(4)) confetti(sp, (Math.random() * 2 - 1) * this.people.round[0], (Math.random() * 2 - 1) * this.people.round[1], 6, 3);
   }
   gloryColour(n: number): P3 {
     const h = parseInt(GLORY[Math.max(0, n - 1)]!.c.slice(1), 16), f = (v: number) => (v / 255) ** 2.2 * 1.7 + 0.08;
@@ -338,9 +384,10 @@ export class Stage {
     const [a, b] = this.people.round, rim = (n: number, k: number, y: number) => Array.from({ length: n }, (_, i): P3 => [Math.cos((i / n) * 6.283) * a * k, y, Math.sin((i / n) * 6.283) * b * k]);
     const tall = innerHeight > innerWidth;
     switch (this.view) {
-      case "play": return this.fit(tall ? 0.95 : PITCH.play, [...rim(16, 1, 0), ...rim(16, 0.96, 1.2)], 1.03);
+      // Behind the last of them there has to be room for the Prince as well.
+      case "play": return this.fit(tall ? 0.95 : PITCH.play, [...rim(16, 1, 0), ...rim(16, 0.96, 1.2), [-1.5, 2.7, -b * 0.92], [1.5, 2.7, -b * 0.92]], 1.02);
       case "title": return this.fit(tall ? 0.34 : PITCH.title, [[-a * (tall ? 0.8 : 1), 0, b * 0.7], [a * (tall ? 0.8 : 1), 0, b * 0.7], [-7, 12.5, -b - 10], [7, 12.5, -b - 10], [0, 0, b + 0.5]], 1);
-      case "feast": return this.fit(tall ? 0.42 : PITCH.feast, [...rim(12, tall ? 0.94 : 1.04, 0), [-3, 11.5, -b - 10], [3, 11.5, -b - 10]], 1, { top: tall ? this.insets.top : 0, right: 0, bottom: innerHeight * 0.05, left: 0 });
+      case "feast": return this.fit(tall ? 0.42 : PITCH.feast, [...rim(12, tall ? 0.9 : 0.94, 0), [-3, 7.2, -b - 10], [3, 7.2, -b - 10]], 1, { top: tall ? this.insets.top : 0, right: 0, bottom: innerHeight * 0.05, left: 0 });
       case "table": return this.fit(tall ? 0.62 : PITCH.table, [[-2.4, 0.7, this.altar], [2.4, 0.7, this.altar], [0, 0.3, this.altar + 2.6], [0, 3.6, this.altar - 1]], 1.02);
     }
   }
@@ -353,7 +400,7 @@ export class Stage {
     if (this.snapped) Object.assign(c, to, { v: { pitch: 0, d: 0, x: 0, y: 0, z: 0 } });
     this.snapped = false;
     for (const f of ["pitch", "d", "x", "y", "z"] as const) [c[f], c.v[f]] = spring(c.v[f], c[f], to[f], quick, dt);
-    [l.k, l.v] = spring(l.v, l.k, l.on ? 1 : 0, 9, dt);
+    [l.k, l.v] = spring(l.v, l.k, l.to, 8, dt);
     const p = this.pointer, soft = Math.min(1, dt * 4);
     p.sx += (p.x - p.sx) * soft;
     p.sy += (p.y - p.sy) * soft;
@@ -379,7 +426,8 @@ export class Stage {
     this.g.render(this.compose());
   }
   private compose(): Frame {
-    const { people, time } = this, draws: Draw[] = [], light = lightAt(this.hour, this.air, this.set, Math.min(1, this.party)), lit = this.lamps * (this.air === "dark" ? 1 - 0.97 * this.set : 1);
+    const { people, time } = this, draws: Draw[] = [], light = lightAt(this.hour, this.air, this.set, Math.min(1, this.party)), lit = this.lamps * (1 - 0.7 * this.hush) * (this.air === "dark" ? 1 - 0.97 * this.set : 1), still = 1 - 0.8 * Math.max(this.hush, 0.8 * Math.min(1, this.party * 1.25));
+    for (const f of ["key", "up", "fill"] as const) light[f] = light[f].map((v) => v * still) as P3;
     this.pulses.fill(0);
     this.rings.forEach((r, i) => {
       this.pulses.set([r.x, r.z, r.r, r.a], i * 4);
@@ -389,10 +437,15 @@ export class Stage {
       light, sun: MOON, moon: MOON, spin: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]), key: KEY, up: [0, 1, 0] as P3, draws, glow: this.glow, hit: this.hit, fade: this.fade, chill: this.chill, bins: people.bins,
       floor: { pulses: this.pulses, tones: this.tones, oval: people.round, wet: this.air === "rain" ? this.set : 0, party: Math.max(0, this.party - 0.45) },
     };
-    if (this.solo) return { ...base, light: { ...light, stars: 0, moon: 0, horizon: [0.12, 0.06, 0.2], zenith: [0.12, 0.06, 0.2], nadir: [0.12, 0.06, 0.2], key: [4.6, 4, 3.7] }, marks: people.marks, markCount: 0, sprites: this.sparks.data, spriteCount: 0, shocks: [], motion: "cut", solo: true };
+    if (this.solo) return { ...base, draws: this.still, light: { ...light, stars: 0, moon: 0, horizon: [0.12, 0.06, 0.2], zenith: [0.12, 0.06, 0.2], nadir: [0.12, 0.06, 0.2], key: [4.6, 4, 3.7] }, marks: people.marks, markCount: 0, sprites: this.sparks.data, spriteCount: 0, shocks: [], motion: "cut", solo: true };
     if (this.cups) this.table(draws);
     for (const p of this.props) draws.push({ mesh: p.mesh, model: p.model, parts: p.move?.(time), lit: lit * (p.dim ?? 1) });
-    if (!this.cups) for (const b of people.list) if (b.who === "boss") draws.push({ mesh: "crate", model: trs([b.x, 0, b.z], [0, 0.3, 0]), lit: 1 });
+    if (!this.cups) {
+      for (const b of people.list) if (b.who === "boss") draws.push({ mesh: "crate", model: trs([b.x, 0, b.z], [0, 0.3, 0]), lit: 1 });
+      // A wheel of fire under each of the Prince's feet.
+      if (people.post.seen) for (const b of [people.prince, people.double]) if (b) for (const s of [-1, 1]) draws.push({ mesh: "wheel", model: trs([b.x + s * 0.19 * b.size * Math.cos(b.yaw), b.y - 0.04, b.z - s * 0.19 * b.size * Math.sin(b.yaw)], [0.12, time * 15 * s, 0], 0.52 * b.size), lit: 1.4 });
+    }
+    for (const f of this.lent) draws.push(...f());
     // Same meshes side by side save the renderer from switching.
     draws.sort((a, b) => (a.mesh < b.mesh ? -1 : a.mesh > b.mesh ? 1 : 0));
     return {
@@ -412,41 +465,54 @@ export class Stage {
 
   // ---- portraits ----
 
-  private portraits = new Map<Who, Promise<HTMLCanvasElement>>();
+  private portraits = new Map<string, Promise<HTMLCanvasElement>>();
   /** Portraits waiting to be painted, one at the start of each frame: the frame itself then covers it up. */
   private studio: (() => void)[] = [];
-  portrait(who: Who): Promise<HTMLCanvasElement> {
-    const kept = this.portraits.get(who) ?? this.paint(who);
-    this.portraits.set(who, kept);
+  /** What stands before the painter instead of a person. */
+  private still: Draw[] = [];
+  /** Somebody, or the emblem of an act, in front of the night. */
+  portrait(of: Who | MoveId): Promise<HTMLCanvasElement> {
+    const kept = this.portraits.get(of) ?? this.paint(of);
+    this.portraits.set(of, kept);
     return kept;
   }
-  private async paint(who: Who) {
-    await this.g.load(who);
+  private async paint(of: Who | MoveId) {
+    const emblem = of in EMBLEMS ? EMBLEMS[of as MoveId] : null;
+    await this.g.load(emblem ? (emblem.mesh ?? "prince") : of);
     const { promise, resolve } = Promise.withResolvers<HTMLCanvasElement>();
-    this.studio.push(() => resolve(this.sitting(who)));
+    this.studio.push(() => {
+      this.people.clear();
+      if (!emblem) {
+        this.people.sit(of as Who);
+        return resolve(of === "pair" ? this.sitting(1.5, 0.74) : of === "boss" ? this.sitting(1.66, 0.81) : of === "prince" ? this.sitting(1.5, 0.62) : this.sitting(1.02, 0.5));
+      }
+      for (const p of emblem.prince ?? []) this.people.sit("prince", p.dance, p.x, p.y, p.yaw);
+      this.still = (emblem.model ?? []).map((m) => ({ mesh: emblem.mesh!, model: trs(m.at, m.turn, m.size), lit: 1 }));
+      resolve(this.sitting(emblem.tall, emblem.mid));
+    });
     return promise;
   }
-  /** One of them alone in front of the night, seen a little from above. */
-  private sitting(who: Who) {
-    const { g, people, fade, chill, party } = this, size = 240, out = document.createElement("canvas"), kept = { eye: g.eye, target: g.target, fov: g.fov, focus: g.focus, bounds: g.bounds, time: g.time };
-    const { w, h } = g, side = Math.min(w, h), tall = who === "pair" ? 1.5 : who === "boss" ? 1.66 : 1.02;
+  /** Paints what is there, `tall` units of it around the height `mid`, seen a little from above. */
+  private sitting(tall: number, mid: number) {
+    const { g, fade, chill, party, hush } = this, size = 240, out = document.createElement("canvas"), kept = { eye: g.eye, target: g.target, fov: g.fov, focus: g.focus, bounds: g.bounds, time: g.time, roll: g.roll };
+    const { w, h } = g, side = Math.min(w, h);
     this.solo = true;
     this.fade = 1;
-    this.chill = this.party = 0;
+    this.chill = this.party = this.hush = g.roll = 0;
     this.glow.fill(0.12);
-    people.sit(who);
     g.fov = 0.5;
-    const d = ((tall / 2) * (h / side)) / Math.tan(g.fov / 2) + 0.15, mid = tall * 0.49;
+    const d = ((tall / 2) * (h / side)) / Math.tan(g.fov / 2) + 0.15;
     g.target = [0, mid, 0];
     g.eye = [0, mid + d * 0.12, d * 0.993];
     g.focus = d;
-    g.bounds = [2, 2, 2];
+    g.bounds = [2.6, 2.6, 2.6];
     g.aim();
     this.render();
     out.width = out.height = size;
     out.getContext("2d")!.drawImage(this.canvas, (w - side) / 2, (h - side) / 2, side, side, 0, 0, size, size);
     this.solo = false;
-    Object.assign(this, { fade, chill, party });
+    this.still = [];
+    Object.assign(this, { fade, chill, party, hush });
     Object.assign(g, kept);
     g.aim();
     // It stays a canvas: turning it into a file would hold everything up until the graphics chip had caught up.
@@ -458,6 +524,6 @@ export class Stage {
   }
   /** Everything this scene is made of, for the loading screen. */
   get needs(): string[] {
-    return [...new Set([...CAST, ...this.props.map((p) => p.mesh), "crate", "cup", "tray"])];
+    return [...new Set([...CAST, ...this.props.map((p) => p.mesh), ...LENT, "crate", "cup", "tray"])];
   }
 }

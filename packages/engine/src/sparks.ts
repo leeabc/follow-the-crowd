@@ -4,7 +4,7 @@ import { SPRITE_FLOATS } from "./renderer.ts";
 import type { Burst, Swarm } from "./swarm.ts";
 
 /** Shapes the shader knows, by number. */
-export const LOOK = { ember: 0, streak: 1, dust: 2, flare: 3, ring: 4, chip: 5, soft: 6, shard: 7, sigil: 8, star: 9, petal: 10, wisp: 11, beam: 12, bolt: 13, icon: 14, nova: 15, rays: 16, veil: 17, rune: 18 } as const;
+export const LOOK = { ember: 0, streak: 1, dust: 2, flare: 3, ring: 4, chip: 5, soft: 6, shard: 7, sigil: 8, star: 9, petal: 10, wisp: 11, beam: 12, bolt: 13, icon: 14, nova: 15, rays: 16, veil: 17, rune: 18, cone: 19 } as const;
 const MAX = 3200;
 
 interface Spark {

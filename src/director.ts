@@ -1,34 +1,37 @@
 /** Acts out what the rules decided, one event after another, with picture and sound in step with the music. */
 import { grid, playMood, setCrowd, sfx } from "./audio.ts";
-import { GLORY, gloryOf, MOVES, SHARES, TROUBLES } from "./content.ts";
-import type { Kind, MoveId } from "./content.ts";
+import { GLORY, gloryOf, LAWS, MOVES, TROUBLES } from "./content.ts";
+import type { LawId, MoveId } from "./content.ts";
 import { rgb } from "@leeabc/engine/math";
 import type { P3 } from "@leeabc/engine/math";
-import { almost, troubleOf } from "./rules.ts";
-import type { Event, State } from "./rules.ts";
+import { cells, clone, crewOf, square, troubleOf } from "./rules.ts";
+import type { Event, State, Why } from "./rules.ts";
+import { ACTS, GOLD, impact } from "./view/acts.ts";
 import { fmt } from "./view/hud.ts";
 import type { Hud } from "./view/hud.ts";
-import { confetti, hue, pop, scaled, sigh, spotlight, spray, tie } from "./view/magic.ts";
+import { arc, confetti, hue, pillar, pop, scaled, sigh, skyLantern, spray, tie } from "./view/magic.ts";
 import { hueOf, RIVAL } from "./view/people.ts";
 import { ease } from "./view/stage.ts";
 import type { Stage } from "./view/stage.ts";
 
 type Of<T extends Event["t"]> = Extract<Event, { t: T }>;
 const css = (c: P3) => `rgb(${c.map((v) => Math.round(255 * Math.min(1, v) ** (1 / 2.2))).join(" ")})`;
-/** Sixteenths of the music between one beat of a wave and the next: it starts out so that everybody can follow, and then takes off. */
-const stride = (n: number) => (n < 3 ? 3 : n < 12 ? 2 : n < 34 ? 1 : 0.5);
+/** Sixteenths of the music between one beat of a chain and the next: it starts out so that everybody can follow, and then takes off. */
+const stride = (n: number) => (n < 4 ? 4 : n < 8 ? 3 : n < 16 ? 2 : n < 40 ? 1 : 0.5);
+/** What a factor is called when the crowd is counted. */
+const REASONS: Record<Exclude<Why, LawId>, string> = { press: "記者", boss: "收服對手", lantern: "天燈", all: "全場一起跳", luck: "神明保佑" };
+const reason = (why: Why) => (why in REASONS ? REASONS[why as keyof typeof REASONS] : LAWS[why as LawId].name);
 /** Half as thick as a wooden block is: how high its middle lies, whichever side is down. */
 const LIE = 0.155;
 
 export class Director {
-  /** Heat made tonight as far as it has been shown, and the steps of splendour with it. */
-  private tonight = 0;
-  private tier = 0;
+  /** Tonight as far as it has been shown: the rules are always a whole act ahead of the picture. */
+  private seen!: State;
+  private heat = 0;
   private goal = 1;
-  /** Who follows whom on stage right now: 0 nobody, 1 you, 2 the rival. */
-  private sides: number[] = [];
-  private kinds: Kind[] = [];
-  private mates: number[] = [];
+  /** The act that is being shown, and when its next beat is due. */
+  private move: MoveId = "stomp";
+  private due = 0;
   /** Counts performances. One that is no longer the latest leaves the stage. */
   private turnOf = 0;
 
@@ -37,212 +40,340 @@ export class Director {
   /** Takes up the count where a night stands. */
   begin(s: State, goal: number) {
     const st = this.stage;
-    this.tonight = s.heat;
-    this.goal = goal;
-    this.tier = gloryOf(s.heat, goal);
     this.note(s);
-    st.glory = this.tier;
+    this.heat = s.heat;
+    this.goal = goal;
+    st.glory = gloryOf(s.heat, goal);
     st.trouble = troubleOf(s);
     st.lamps = 1;
     st.chill = 0;
     st.view = "play";
     this.hud.curtain(false);
     this.hud.gauge(0, goal);
-    this.hud.gauge(this.tonight, goal);
+    this.hud.gauge(this.heat, goal);
+    this.count();
     this.weigh();
   }
   /** Remembers who stands where before anything happens to them. */
   note(s: State) {
-    this.sides = s.crowd.map((p) => p.act);
-    this.kinds = s.crowd.map((p) => p.kind);
-    this.mates = s.crowd.map((p) => p.mate);
+    this.seen = clone(s);
   }
-  /** Points out whoever lacks but one neighbour. */
-  hint(s: State) {
-    const near = new Set(troubleOf(s) === "dark" ? [] : almost(s));
-    this.stage.people.list.forEach((b, i) => {
-      b.eager = near.has(i);
-      b.warm = s.crowd[i]?.warm ?? 0;
+  aimFor(goal: number) {
+    this.goal = goal;
+  }
+
+  /** Lights the cells at everybody's feet. A light flies there from whoever has just begun to dance beside them. */
+  private count(from: readonly number[] = []) {
+    const { seen, stage: { people, sparks } } = this, q = square(seen), near = new Set(from);
+    let filled = 0, flying = 0;
+    people.list.forEach((b, i) => {
+      const p = seen.crowd[i];
+      if (!p || p.act === 1 || p.kind === "guard") return;
+      const { need, have } = cells(seen, i);
+      if (have > b.have || need < b.need) (b.lit = 0), filled++;
+      if (have > b.have && flying < 70) for (const j of q.near[i]!) if (near.has(j) && flying++ < 70) {
+        const a = people.list[j]!;
+        arc(sparks, [a.x, 1.1, a.z], [b.x, 0.1, b.z], scaled(a.hue, 0.8), 0.2, 0.5, 0.13);
+      }
+      b.need = need;
+      b.have = have;
     });
+    if (filled && from.length) sfx.fill();
   }
   /** Tells music, panels and lamps how the crowd is divided. */
   private weigh() {
-    let mine = 0, rival = 0, all = 0;
-    this.sides.forEach((a, i) => this.kinds[i] !== "guard" && (all++, (mine += a === 1 ? 1 : 0), (rival += a === 2 ? 1 : 0)));
-    mine /= all || 1;
-    rival /= all || 1;
-    setCrowd(mine, rival);
-    this.hud.crowd(mine, rival);
-    this.stage.party = mine;
-    return mine;
+    const all = this.seen.crowd.filter((p) => p.kind !== "guard"), mine = all.filter((p) => p.act === 1).length, rival = all.filter((p) => p.act === 2).length;
+    setCrowd(mine / all.length, rival / all.length);
+    this.hud.crowd(mine, rival, all.length, crewOf(this.seen));
+    this.stage.party = mine / all.length;
+  }
+  /** These have begun to dance. */
+  private join(who: readonly number[], beat: number) {
+    for (const i of who) this.seen.crowd[i]!.act = 1;
+    this.stage.people.join(who, this.move, beat);
+    this.weigh();
+    this.count(who);
   }
 
   /** Breaks off whatever is being performed: another crowd is coming. */
   halt() {
+    const st = this.stage;
     this.turnOf++;
-    this.stage.slow = 1;
+    this.resume();
+    st.lent.clear();
+    st.people.double = null;
+    st.people.post.free = true;
+    st.bend(null);
     this.hud.settle();
   }
   /** `s` is the state after all of it happened. */
   async play(events: Event[], s: State) {
-    const me = ++this.turnOf;
-    for (let i = 0; i < events.length; i++) {
+    const me = ++this.turnOf, st = this.stage;
+    for (const [i, e] of events.entries()) {
       if (me !== this.turnOf) return;
-      const e = events[i]!;
       switch (e.t) {
-        case "move": {
-          // A move, its wave, and whatever the wave brings about belong together.
-          let end = i + 1;
-          while (events[end]?.t === "wave" || events[end]?.t === "capture" || events[end]?.t === "bonus") end++;
-          await this.wave(e, events.slice(i + 1, end));
-          i = end - 1;
-          break;
-        }
-        case "drift": this.drift(e.who); await this.stage.wait(0.3); break;
+        case "move": await this.act(e, events[i + 1]); break;
+        // The first beat of an act belongs to the act itself.
+        case "wave": if (events[i - 1]?.t !== "move") await (e.act === 1 ? this.beat(e, events[i - 1]?.t === "push") : this.follow(e)); break;
+        case "boost": await this.boost(e); break;
+        case "capture": await this.capture(e); break;
+        case "stall": await this.stall(e); break;
+        case "push": await this.shove(e); break;
+        case "score": await this.score(e); break;
+        case "drift": this.drift(e.who); await st.wait(0.3); break;
         case "rival": await this.rival(e); break;
-        case "wave": await this.follow(e); break;
-        case "share": await this.share(e); break;
         case "dawn": await this.dawn(e); break;
         case "flop": await this.flop(e); break;
       }
     }
-    if (me === this.turnOf) this.hint(s);
+    if (me !== this.turnOf || s.phase === "push") return;
+    this.note(s);
+    this.count();
   }
 
-  // ---- your wave ----
+  // ---- an act and its chain ----
 
-  private async wave(m: Of<"move">, rest: Event[]) {
-    const me = this.turnOf, st = this.stage, { people, sparks } = st, b = people.list[m.seat]!, tone = hueOf(1), home = { x: b.x, z: b.z };
-    st.bend(null);
+  private async act(e: Of<"move">, next: Event | undefined) {
+    const me = this.turnOf, st = this.stage, { people } = st, fresh = new Set(next?.t === "wave" ? next.who : []);
+    this.move = e.move;
+    this.seen.flow = { move: e.move, chain: 0, since: 0, pushed: false, moved: 0, captured: 0, swayed: {} };
     people.hint = null;
-    spotlight(sparks, home.x, home.z, [2, 1.6, 0.9], 0.9);
-    sfx.move(m.move);
-    this.hud.word(m.seat, MOVES[m.move].name, "move", 1.1);
-    for (const i of m.warmed) people.list[i]!.warm++;
-    // The first beat falls on a beat of the music.
-    const { step, wait } = grid();
-    await st.wait(0.3 + ((wait + step * 4 - 0.3) % step));
+    this.hud.cry(MOVES[e.move].name);
+    let warm = false;
+    // The square holds its breath, and grows a little darker around him.
+    void st.tween(0.16, (k) => (st.hush = Math.max(st.hush, 0.4 * k)));
+    await ACTS[e.move]({
+      st, who: e.who, spots: e.spots, warmed: e.warmed,
+      hit: (seats, power, x, z) => {
+        if (me !== this.turnOf || !seats.length) return;
+        const now = seats.filter((i) => fresh.delete(i));
+        people.launch(seats, x, z, power);
+        sfx.launch(seats.length);
+        for (const i of now) pop(st.sparks, people.list[i]!.x, people.list[i]!.z, hueOf(1), 1);
+        this.join(now, 1);
+      },
+      warm: () => {
+        if (warm || me !== this.turnOf) return;
+        warm = true;
+        for (const i of e.warmed) this.seen.crowd[i]!.warm++;
+        this.count();
+      },
+    });
     if (me !== this.turnOf) return;
-    st.ring(home.x, home.z, tone, 1.1);
-    st.punch(0.5);
-    let at = st.time, swayed = 0, heat = 0, n = 0;
-    for (const [i, e] of rest.entries()) {
-      if (me !== this.turnOf) return;
-      if (e.t === "wave") {
-        n = e.step;
-        swayed += e.who.length;
-        heat += e.heat;
-        this.beat(e, m.move, swayed, heat);
-        const next = rest[i + 1];
-        if (next?.t !== "wave") continue;
-        at += stride(n) * step;
-        if (at > st.time) await st.wait(at - st.time);
-      } else if (e.t === "capture") {
-        heat += e.heat;
-        await this.capture(e);
-        at = st.time;
-      } else if (e.t === "bonus") {
-        heat += e.heat;
-        this.gain(e.heat);
-        this.hud.count(Math.max(1, n), swayed, heat, css(hueOf(n)));
-        this.hud.word(m.seat, "一氣呵成", "good", 1.4);
-        await st.wait(0.3);
-      }
+    void st.tween(0.35, (k) => (st.hush = Math.min(st.hush, 0.4 * (1 - k))));
+    if (next?.t === "wave") {
+      if (fresh.size) this.join([...fresh], 1);
+      this.seen.flow.chain = next.beat;
+      this.hud.count(next.beat, next.crew, css(hueOf(next.beat)));
+      sfx.beat(next.beat, next.who.length, false);
+      this.specials(next.who);
+      this.heed(next.warmed);
     }
-    await st.wait(n > 8 ? 0.75 : 0.45);
-    if (me === this.turnOf) this.hud.settle();
+    st.bend(null);
+    // The next beat falls on a beat of the music.
+    const { step, wait } = grid();
+    this.due = st.time + ((wait + step) % (step * 2)) + step;
   }
-  /** One beat: everyone who gives in on it, their sound and their light. */
-  private beat(e: Of<"wave">, move: MoveId, total: number, heat: number) {
-    const st = this.stage, { people, sparks } = st, tone = hueOf(e.beat), many = e.who.length;
+  /** One beat of the chain: everyone whose cells are full gives in, with their sound and their light. */
+  private async beat(e: Of<"wave">, pushed: boolean) {
+    const me = this.turnOf, st = this.stage, { people, sparks } = st, many = e.who.length, n = e.beat, c = hueOf(n);
+    if (!pushed && this.due > st.time) await st.wait(this.due - st.time);
+    if (me !== this.turnOf) return;
+    this.due = Math.max(this.due, st.time) + stride(n) * grid().step;
     let x = 0, z = 0;
-    people.join(e.who, move, e.beat);
     for (const i of e.who) {
-      const b = people.list[i]!, mate = this.mates[i]!;
-      this.sides[i] = 1;
+      const b = people.list[i]!;
       x += b.x / many;
       z += b.z / many;
-      if (many < 12 || Math.random() < 12 / many) pop(sparks, b.x, b.z, tone, many < 5 ? 1 : 0);
-      if (e.step) this.special(this.kinds[i]!, i);
-      if (this.kinds[i] === "pair" && mate >= 0 && this.sides[mate] === 1 && !e.who.includes(mate)) {
+    }
+    if (!pushed) people.launch(e.who, x, z, Math.min(1.15, 0.42 + n * 0.035));
+    for (const i of e.who) {
+      const b = people.list[i]!, mate = this.seen.crowd[i]!.mate;
+      if (many < 16 || Math.random() < 16 / many) pop(sparks, b.x, b.z, c, many < 7 ? 1 : 0);
+      if (this.move === "lantern" && Math.random() < 0.5) skyLantern(sparks, b.x, b.z);
+      if (mate >= 0 && this.seen.crowd[mate]!.act === 1 && !e.who.includes(mate)) {
         tie(sparks, people.list[mate]!, b, [2.4, 0.4, 0.8]);
         people.think(b, "heart", 1.3);
       }
     }
-    if (many > 5) spray(sparks, x, z, tone, Math.min(1400, many * 60));
-    this.weigh();
-    this.gain(e.heat);
-    this.hud.count(Math.max(1, e.beat), total, heat, css(tone));
-    if (!e.step) return;
-    sfx.beat(e.beat, many, false);
-    if (many > 12) st.shake(0.12);
-    if (e.beat % 10) return;
-    sfx.milestone(e.beat);
-    st.ring(x, z, tone, 1.2, 16);
-    st.punch(0.35 + e.beat * 0.012);
-    st.shake(0.16 + e.beat * 0.004);
-    if (e.beat > 19) st.strike(0.35);
+    this.seen.flow!.chain = n;
+    this.join(e.who, n);
+    this.heed(e.warmed);
+    st.ring(x, z, c, 0.55 + Math.min(0.7, many * 0.05), 11 + Math.min(9, n * 0.5));
+    if (many > 3) spray(sparks, x, z, c, Math.min(1500, many * 70), 0.8 + Math.min(0.6, n * 0.03));
+    this.hud.count(n, e.crew, css(c));
+    sfx.beat(n, many, false);
+    st.shake(Math.min(0.3, 0.05 + many * 0.012));
+    st.punch(Math.min(0.6, 0.1 + n * 0.025));
+    this.specials(e.who);
+    if (n % 5) return;
+    sfx.milestone(n);
+    st.strike(0.16 + Math.min(0.4, n * 0.015));
+    st.shock(x, z, 0.3 + Math.min(0.5, n * 0.02));
+    st.shake(0.25);
+    for (let i = 0; i < Math.min(5, n / 5); i++) void st.wait(i * 0.12).then(() => (sfx.firework(), st.rocket(hue(n + i * 1.4), 0.9 + n * 0.015)));
+    confetti(sparks, x, z, 10 + n * 2, 3);
   }
-  private special(kind: Kind, seat: number) {
-    const { people, sparks } = this.stage, b = people.list[seat]!;
-    switch (kind) {
-      case "press":
-        sfx.press();
-        sparks.add({ look: "flare", p: [b.x, 1.1, b.z], w: 3.4, h: 3.4, life: 0.32, c: [2.6, 2.8, 3.2] });
-        return this.hud.word(seat, "連鎖 +5", "good", 1.1);
-      case "band":
-        sfx.band();
-        for (let i = 0; i < 3; i++) people.think({ x: b.x + (i - 1) * 0.5, z: b.z, size: b.size }, "note", 1.2);
-        return this.stage.ring(b.x, b.z, [1.4, 0.7, 0.2], 0.6, 6);
-      case "star":
-        sfx.star();
-        return people.think(b, "star", 1.4);
+  /** Some have to wait for one neighbour fewer from now on. */
+  private heed(warmed: readonly number[]) {
+    if (!warmed.length) return;
+    for (const i of warmed) this.seen.crowd[i]!.warm++;
+    this.count();
+  }
+  private specials(who: readonly number[]) {
+    const { people, sparks } = this.stage;
+    for (const i of who) {
+      const b = people.list[i]!;
+      switch (this.seen.crowd[i]!.kind) {
+        case "press":
+          sfx.press();
+          sparks.add({ look: "flare", p: [b.x, 1.1, b.z], w: 4.4, h: 4.4, life: 0.34, c: [2.6, 2.8, 3.2] });
+          break;
+        case "band":
+          sfx.band();
+          for (let k = 0; k < 4; k++) people.think({ x: b.x + (k - 1.5) * 0.5, z: b.z, size: b.size }, "note", 1.3);
+          this.stage.ring(b.x, b.z, [2, 0.9, 0.2], 0.9, 6);
+          break;
+        case "star":
+          sfx.star();
+          people.think(b, "star", 1.8);
+          pillar(sparks, b.x, b.z, [2.4, 0.6, 1.6], 1.1, 5);
+      }
     }
+  }
+  /** Beats that come on top. */
+  private async boost(e: Of<"boost">) {
+    const st = this.stage, flow = this.seen.flow!;
+    flow.chain = e.chain;
+    this.hud.word(e.seat, `${reason(e.why)}　連鎖 +${e.by}`, "good", 1.2);
+    this.hud.count(e.chain, crewOf(this.seen), css(hueOf(e.chain)));
+    sfx.milestone(e.chain);
+    st.punch(0.3);
+    this.count();
+    await st.wait(0.22);
+    this.due = Math.max(this.due, st.time);
   }
   /** The rival comes over. Everything holds its breath, and then his people look about them. */
   private async capture(e: Of<"capture">) {
     const st = this.stage, { people, sparks } = st, b = people.list[e.seat]!;
-    st.freeze(0.12);
-    st.punch(1.1);
-    st.shake(0.5);
-    st.strike(0.9);
-    st.shock(b.x, b.z, 0.9);
-    st.ring(b.x, b.z, [0.9, 0.4, 2.2], 1.6, 20);
-    st.ring(b.x, b.z, [2, 1.3, 0.4], 1.4, 14);
-    spotlight(sparks, b.x, b.z, [1.3, 0.8, 2.8], 1.5, 8);
+    impact(st, b.x, b.z, 1.3, [1.3, 0.7, 2.8]);
+    st.ring(b.x, b.z, GOLD, 1.8, 14);
+    pillar(sparks, b.x, b.z, [1.3, 0.8, 2.8], 1.5, 8);
     spray(sparks, b.x, b.z, [1.2, 0.7, 2.6], 2600, 1.6);
     sfx.capture();
-    for (const i of e.lost) this.sides[i] = 0;
-    this.stage.people.leave(e.lost);
+    this.seen.crowd[e.seat]!.boss = false;
+    for (const i of e.lost) Object.assign(this.seen.crowd[i]!, { act: 0, warm: this.seen.crowd[i]!.warm + 1 });
+    people.leave(e.lost);
     for (const i of e.lost.slice(0, 12)) people.think(people.list[i]!, "alarm");
-    this.hud.herald("收服對手", `他的人都不知道該跟誰了　+${fmt(e.heat)}`, "#b79bff", 1.9);
-    this.gain(e.heat);
+    this.hud.herald("收服對手", "他的人都不知道該跟誰了", "#b79bff", 1.7);
     this.weigh();
-    st.slow = 0.45;
-    await st.wait(0.5);
+    this.count();
+    st.slow = 0.4;
+    await st.wait(0.42);
     st.slow = 1;
+    await st.wait(0.2);
+    this.due = st.time;
+  }
+
+  // ---- a push ----
+
+  /** The chain is about to break. Time all but stops, and whoever lacks but one stands in the light. */
+  private async stall(e: Of<"stall">) {
+    const st = this.stage;
     await st.wait(0.25);
+    sfx.stall();
+    st.people.asked = new Set(e.who);
+    st.slow = 0.35;
+    st.hush = 0.55;
+    for (const i of e.who) pillar(st.sparks, st.people.list[i]!.x, st.people.list[i]!.z, [0.7, 0.42, 0.1], 0.45, 3);
   }
-  private gain(heat: number) {
-    this.tonight += heat;
-    this.hud.gauge(this.tonight, this.goal);
-    const tier = gloryOf(this.tonight, this.goal);
-    if (tier <= this.tier) return;
-    const from = this.tier;
-    this.tier = tier;
-    for (let n = from + 1; n <= tier; n++) this.ascend(n, n === tier);
+  /** Lets time go on. */
+  resume() {
+    const st = this.stage;
+    if (!st.people.asked) return;
+    st.people.asked = st.people.hint = null;
+    st.slow = 1;
+    st.hush = 0;
+    sfx.unstall();
   }
-  /** The night reaches its next step of splendour. */
-  private ascend(n: number, top: boolean) {
-    const st = this.stage, c = st.gloryColour(n);
-    st.glory = n;
-    st.ring(0, 0, c, 1.5, 22);
-    if (!top) return;
-    if (n === 1) sfx.goal();
-    else sfx.ascend(n);
-    this.hud.herald(GLORY[n - 1]!.name, n === 1 ? "今晚的熱度夠了" : `熱度是目標的 ${GLORY[n - 1]!.at} 倍`, GLORY[n - 1]!.c, 1.8);
-    for (let i = 0; i < n * 2; i++) void st.wait(0.1 + i * 0.16).then(() => (sfx.firework(), st.rocket(i % 2 || n < 5 ? c : hue(i * 1.7), 0.8 + n * 0.1)));
-    if (n > 2) confetti(st.sparks, 0, 0, n * 26, st.people.round[0]);
+  /** The Prince swoops down and gives somebody a kick in the right direction. */
+  private async shove(e: Of<"push">) {
+    const st = this.stage, { people, sparks } = st, b = people.list[e.seat]!, p = people.prince, { x, y, z } = p;
+    this.resume();
+    people.post.free = false;
+    p.dance = "tuck";
+    await st.tween(0.15, (k) => ((p.x = x + (b.x - 0.7 - x) * k), (p.z = z + (b.z - 0.2 - z) * k), (p.y = y + (0.5 - y) * k), (p.flip = -6.283 * k)), ease.in);
+    p.flip = 0;
+    p.dance = "slam";
+    sfx.shove();
+    st.freeze(0.07);
+    st.punch(0.9);
+    st.shake(0.45);
+    st.shock(b.x, b.z, 0.5);
+    st.ring(b.x, b.z, [2.6, 1.6, 0.5], 1.4, 14);
+    sparks.add({ look: "nova", p: [b.x, 0.8, b.z], w: 0.5, h: 0.5, grow: 7, life: 0.4, c: [2.6, 1.6, 0.5] });
+    people.launch([e.seat], b.x - 0.7, b.z - 0.1, 1.9);
+    this.hud.word(e.seat, "推！", "move", 0.8);
+    void st.wait(0.22).then(() => Object.assign(people.post, { x: b.hx, z: b.hz, free: true }));
+  }
+
+  // ---- counting the crowd ----
+
+  /** Two numbers run into each other. */
+  private async score(e: Of<"score">) {
+    const me = this.turnOf, st = this.stage, { hud } = this, k = Math.min(1, e.heat / this.goal);
+    this.resume();
+    if (!e.heat) return hud.settle();
+    if (e.full) await this.full();
+    else await st.wait(0.35);
+    if (me !== this.turnOf) return;
+    const sum = hud.sum(e.crew, e.chain, css(hueOf(e.chain)));
+    sum.show("a");
+    sfx.tallyA();
+    st.punch(0.2);
+    await st.wait(0.24);
+    sum.show("b");
+    sfx.tallyB();
+    st.punch(0.25);
+    await st.wait(0.3);
+    for (const x of e.times) {
+      sum.factor(`${reason(x.why)} ×${x.by.toLocaleString("zh-TW", { maximumFractionDigits: 2 })}`);
+      sfx.milestone(5);
+      st.punch(0.3);
+      await st.wait(0.24);
+    }
+    sum.smash(fmt(e.heat));
+    sfx.smash(k);
+    st.freeze(0.05);
+    st.punch(0.5 + k);
+    st.shake(0.25 + 0.55 * k);
+    st.strike(0.12 + 0.3 * k);
+    st.ring(0, 0, hueOf(e.chain), 1 + k, 20);
+    await st.wait(0.55 + 0.3 * k);
+    await sum.bank();
+    sfx.bank();
+    this.heat += e.heat;
+    st.glory = gloryOf(this.heat, this.goal);
+    hud.gauge(this.heat, this.goal);
+    hud.settle();
+    await st.wait(0.25);
+    this.seen.flow = null;
+  }
+  /** Not one of them is left standing. */
+  private async full() {
+    const st = this.stage, { hud } = this;
+    hud.curtain(true);
+    sfx.full();
+    st.freeze(0.1);
+    st.shake(0.9);
+    st.punch(1.2);
+    st.strike(1);
+    st.view = "feast";
+    hud.herald("全場一起跳", "一個都沒漏掉", "#ffd76a", 2.4);
+    for (let i = 0; i < 10; i++) void st.wait(i * 0.16).then(() => (sfx.firework(), st.rocket(hue(i * 0.9), 1.25)));
+    for (let i = 0; i < 4; i++) void st.wait(i * 0.2).then(() => st.ring(0, 0, hue(i * 2), 1.7, 24));
+    confetti(st.sparks, 0, 0, 260, st.people.round[0]);
+    await st.wait(2.3);
   }
 
   // ---- the other side ----
@@ -251,79 +382,69 @@ export class Director {
     const { people, sparks } = this.stage;
     people.leave(who);
     for (const i of who) {
-      this.sides[i] = 0;
+      this.seen.crowd[i]!.act = 0;
       const b = people.list[i]!;
       if (Math.random() < 0.6) sigh(sparks, b.x, b.z);
     }
     sfx.drift(who.length);
     this.weigh();
+    this.count();
   }
   private async rival(e: Of<"rival">) {
     const st = this.stage, b = st.people.list[e.seat]!;
+    if (!e.who.length) return;
     sfx.rival();
-    st.ring(b.x, b.z, scaled(RIVAL, 1.6), 1.1, 9);
-    spotlight(st.sparks, b.x, b.z, [0.8, 0.45, 2.4], 0.8, 4);
-    await st.wait(0.2);
+    st.punch(0.3);
+    st.shake(0.2);
+    st.ring(b.x, b.z, scaled(RIVAL, 1.6), 1.3, 9);
+    pillar(st.sparks, b.x, b.z, [0.8, 0.45, 2.4], 0.9, 4);
+    this.hud.word(e.seat, "搶人！", "bad", 0.9);
+    for (const i of e.who.slice(0, 12)) arc(st.sparks, [b.x, 2, b.z], [st.people.list[i]!.x, 0.8, st.people.list[i]!.z], [0.9, 0.5, 2.6], 0.26, 1.2, 0.26);
+    await st.wait(0.26);
     this.turn(e.who);
     await st.wait(0.16);
   }
   private async follow(e: Of<"wave">) {
     this.turn(e.who);
-    sfx.beat(e.step, e.who.length, true);
-    await this.stage.wait(0.1);
+    sfx.beat(e.beat, e.who.length, true);
+    await this.stage.wait(0.12);
   }
   private turn(who: readonly number[]) {
     this.stage.people.defect(who);
     for (const i of who) {
-      this.sides[i] = 2;
+      this.seen.crowd[i]!.act = 2;
       const b = this.stage.people.list[i]!;
-      if (Math.random() < 0.4) pop(this.stage.sparks, b.x, b.z, [0.6, 0.35, 2], 0);
+      this.stage.people.bump(b, 0.3);
+      if (Math.random() < 0.5) pop(this.stage.sparks, b.x, b.z, [0.6, 0.35, 2], 0);
     }
     this.weigh();
+    this.count();
   }
 
   // ---- the end of a night ----
 
-  /** Heads are counted: the light runs through the steps one by one. */
-  private async share(e: Of<"share">) {
-    const st = this.stage, steps = SHARES.filter((x) => e.share >= x.at), full = e.share === 1;
-    st.view = "feast";
-    this.hud.curtain(true);
-    await st.wait(0.35);
-    for (const [i, x] of steps.entries()) {
-      sfx.share(i);
-      st.ring(0, 0, hueOf(1 + i * 4), 0.9 + i * 0.2, 18);
-      st.people.react("cheer", 0, 0, 40 * x.at, 1.4, x.at);
-      this.hud.herald(x.name, `×${x.times}`, css(hueOf(1 + i * 4)), 1.1);
-      await st.wait(0.24 + i * 0.05);
-    }
-    sfx.cheer(e.share);
-    if (steps.length) this.hud.herald(steps.at(-1)!.name, `${Math.floor(e.share * 100)}% 的人在跟，熱度 ×${e.times.toLocaleString("zh-TW", { maximumFractionDigits: 2 })}`, full ? "#ffd76a" : css(hueOf(1 + (steps.length - 1) * 4)), full ? 2.8 : 1.8);
-    this.gain(e.heat);
-    if (full) {
-      st.shake(0.7);
-      st.punch(1);
-      st.strike(1);
-      for (let i = 0; i < 9; i++) void st.wait(i * 0.18).then(() => (sfx.firework(), st.rocket(hue(i * 0.9), 1.2)));
-      confetti(st.sparks, 0, 0, 240, st.people.round[0]);
-      for (let i = 0; i < 3; i++) void st.wait(i * 0.22).then(() => st.ring(0, 0, hue(i * 2), 1.6, 24));
-      st.people.react("cheer", 0, 0, 60, 4);
-      await st.wait(1.6);
-    }
-    await st.wait(steps.length ? 1 : 0.4);
-  }
+  /** Hot enough: whoever still stood about cannot help it any more, and the whole square goes off together. */
   private async dawn(e: Of<"dawn">) {
-    const st = this.stage;
+    const st = this.stage, { people } = st, tier = gloryOf(e.heat, e.goal), { name, c } = GLORY[tier - 1]!, rest = people.list.flatMap((b, i) => (b.act !== 1 && b.kind !== "guard" && b.who !== "boss" ? [i] : []));
+    this.hud.curtain(true);
+    st.view = "feast";
+    if (tier > 1) sfx.ascend(tier);
+    else sfx.goal();
+    sfx.cheer(0.6 + tier * 0.1);
+    for (const i of rest) void st.wait(Math.hypot(people.list[i]!.x, people.list[i]!.z) * 0.05).then(() => (people.join([i], "rockets", 3 + (i % 9)), people.launch([i], 0, 0, 0.8)));
+    void st.tween(0.8, (k) => (st.party = Math.max(st.party, k)));
+    this.hud.herald(name, [tier > 1 ? `目標的 ${GLORY[tier - 1]!.at} 倍，多一樣可以選` : "今晚過關", e.spare ? `剩 ${e.spare} 招，明晚多推 ${e.spare} 次` : ""].filter(Boolean).join("　"), c, 2.4);
+    for (let i = 0; i < 3 + tier * 2; i++) void st.wait(0.1 + i * 0.2).then(() => (sfx.firework(), st.rocket(i % 2 || tier < 4 ? st.gloryColour(tier) : hue(i * 1.7), 0.9 + tier * 0.1)));
+    confetti(st.sparks, 0, 0, 60 + tier * 40, people.round[0]);
+    await st.wait(2.5);
     sfx.dawn();
-    st.people.react("cheer", 0, 0, 60, 2.4, 0.9);
-    this.hud.herald("今晚成功了", `${fmt(e.heat)} 熱度`, GLORY[Math.max(0, this.tier - 1)]!.c, 1.9);
-    await st.wait(1.3);
-    st.people.disperse();
-    await st.wait(0.6);
+    people.disperse();
+    await st.wait(0.7);
   }
   private async flop(e: Of<"flop">) {
     const st = this.stage;
     sfx.flop(e.flops);
+    this.hud.curtain(true);
     this.hud.herald("冷場了", `還差 ${fmt(e.goal - e.heat)} 熱度`, "#8fb4ff", 2);
     st.people.react("sad", 0, 0, 60, 3);
     void st.tween(0.8, (k) => ((st.chill = 0.75 * k), (st.lamps = 1 - 0.45 * k)));
@@ -344,8 +465,8 @@ export class Director {
     sfx.win();
     st.view = "feast";
     st.glory = 5;
-    st.party = 1.1;
-    this.hud.herald("整座城都在跟你", "十二個晚上，都成功了", "#ffd76a", 3.4);
+    st.party = 1;
+    this.hud.herald("整座城都在跳", "十二個晚上，都成功了", "#ffd76a", 3.4);
     for (let i = 0; i < 16; i++) void st.wait(i * 0.2).then(() => (sfx.firework(), st.rocket(hue(i * 0.8), 1.3)));
     confetti(st.sparks, 0, 0, 300, st.people.round[0]);
     await st.wait(3);
@@ -353,19 +474,24 @@ export class Director {
 
   // ---- the start of a night ----
 
-  /** Tonight's crowd comes running, and the night is given its name. */
+  /** Tonight's crowd comes running, and the night says what it wants. */
   async open(s: State) {
     const st = this.stage, trouble = troubleOf(s);
     st.hour = Math.min(0.9, 0.1 + s.night * 0.06);
     st.show(s, true);
     this.begin(s, this.goal);
-    this.hud.herald(`第 ${s.night} 晚`, trouble ? `${TROUBLES[trouble].name}：${TROUBLES[trouble].text}` : `廣場上來了 ${s.crowd.length} 個人`, trouble ? "#9fb6ff" : "#ffcf7a", trouble ? 2.4 : 1.5);
+    this.hud.herald(`第 ${s.night} 晚`, trouble ? `${TROUBLES[trouble].name}：${TROUBLES[trouble].text}` : `${s.turns} 招內，熱度衝到 ${fmt(this.goal)}`, trouble ? "#9fb6ff" : "#ffcf7a", trouble ? 2.4 : 1.8);
     if (trouble) sfx.trouble(trouble);
-    await st.wait(0.9);
-    this.hint(s);
+    await st.wait(1);
   }
-  aimFor(goal: number) {
-    this.goal = goal;
+  /** Points out everybody of a kind. */
+  point(who: readonly number[]) {
+    const { people, sparks } = this.stage;
+    for (const i of who) {
+      const b = people.list[i]!;
+      pillar(sparks, b.hx, b.hz, [2.2, 1.5, 0.6], 2.2, 5);
+      people.launch([i], b.hx, b.hz + 0.1, 0.7);
+    }
   }
 
   // ---- asking the gods ----
@@ -374,6 +500,7 @@ export class Director {
   ask() {
     const st = this.stage;
     st.people.list = [];
+    st.people.post.seen = false;
     st.view = "table";
     st.party = st.glory = 0;
     st.cups = { on: 1, at: [[-0.95, LIE, 0.35], [0.95, LIE, 0.35]], turn: [[0, 0.3, 0], [0, -0.3, 0]] };
@@ -415,7 +542,7 @@ export class Director {
   async blessed(rung: number) {
     const st = this.stage;
     sfx.blessed(rung);
-    for (let i = 0; i < 3 + rung * 2; i++) void st.wait(i * 0.1).then(() => spotlight(st.sparks, (Math.random() - 0.5) * 6, st.altar + (Math.random() - 0.5) * 3, scaled(rgb("#ffcf6a"), 2), 1.1, 5));
+    for (let i = 0; i < 3 + rung * 2; i++) void st.wait(i * 0.1).then(() => pillar(st.sparks, (Math.random() - 0.5) * 6, st.altar + (Math.random() - 0.5) * 3, scaled(rgb("#ffcf6a"), 2), 1.1, 5));
     spray(st.sparks, 0, st.altar, [2.4, 1.6, 0.5], 2400, 1.2);
     await st.wait(1.3);
   }

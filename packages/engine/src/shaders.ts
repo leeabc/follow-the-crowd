@@ -296,6 +296,8 @@ fn icon(v: vec2f, i: i32) -> f32 {
       let e = q / max(r, 1e-4); let s = sin(T * .12); let o = cos(T * .12); let n = hills(vec3f(vec2f(o * e.x - s * e.y, s * e.x + o * e.y) * .9, seed)); let m = hills(vec3f(vec2f(o * e.x + s * e.y, o * e.y - s * e.x) * 2.1, seed + .4)); a = (ss(.42, .84, n * .62 + m * .42) * exp(-r * 2.1) * ss(.02, .16, r) * .95 + exp(-r * r * 26.) * .35) * ss(1., .55, r); }
     case 17: { /* darkness with an eye in it, so that the spell inside is all there is to look at */ a = mix(.5, 1., ss(.035, .13, r)) * ss(1., .85, max(abs(q.x), abs(q.y))); add = 0.; }
     case 18: { a = (glyph(q * .05, h11(seed * 97.), fwidth(q.x) * .05) * 1.5 + exp(-r * r * 3.5) * .22) * ss(1., .7, r); }
+    case 19: { /* a searchlight: narrow where it comes from, at the top, and wide where it falls, with dust drifting through it */
+      let t = (1. - q.y) * .5; let w = mix(.07, .92, t); let x = q.x / w; let n = hills(vec3f(q.x * .5 + seed * 7., q.y * .7 + T * .05, T * .03)); a = exp(-x * x * 3.6) * (.10 / w + .16) * (.55 + .9 * n) * ss(0., .05, t) * ss(1., .62, t) * ss(1., .9, abs(q.x)); }
     default: { a = sq(ss(1., .0, r)); }
   }
   a *= v.c.a * soft; return vec4f(c * a, a * (1. - add)); }`;

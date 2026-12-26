@@ -29,7 +29,7 @@ const by = (c: P3, k: P3): P3 => [c[0] * k[0], c[1] * k[1], c[2] * k[2]];
 /** How much is left of lamps and sky, and how thick the air is, on a night with trouble. */
 const WEATHER: Record<TroubleId, { key: P3; sky: P3; mist: number }> = {
   rain: { key: [0.6, 0.68, 0.82], sky: [0.75, 0.8, 0.95], mist: 0.022 },
-  dark: { key: [0.2, 0.24, 0.36], sky: [0.5, 0.55, 0.75], mist: 0 },
+  dark: { key: [0.34, 0.4, 0.58], sky: [0.75, 0.82, 1.1], mist: 0 },
   patrol: { key: [0.85, 0.85, 1.05], sky: [0.9, 0.9, 1.1], mist: 0.006 },
   duel: { key: [1, 0.86, 1.02], sky: [1, 0.8, 1.05], mist: 0.006 },
   cold: { key: [0.72, 0.86, 1.12], sky: [0.8, 0.95, 1.2], mist: 0.016 },

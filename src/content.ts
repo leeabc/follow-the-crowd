@@ -1,87 +1,91 @@
-/** Everything with a name: people, moves, fashions, troubles, secrets. Numbers that shape the game live here too. */
+/** Everything with a name: people, acts, fashions, troubles, secrets. Numbers that shape the game live here too. */
 
 export type Kind = "kid" | "easy" | "plain" | "stiff" | "elder" | "rebel" | "star" | "pair" | "band" | "press" | "guard";
 
 export interface KindDef {
   name: string;
-  /** One line, shown when someone is looked at. */
+  /** What makes them different, in one line. How many they wait for is written at their feet. */
   rule: string;
-  /** Neighbours that have to follow before they do. */
+  /** Neighbours that have to dance before they do: so many cells at their feet. */
   needs: number;
+  /** What they add to the crowd once they dance. */
+  worth: number;
+  /** Their colour: that of their clothes, and of the cells at their feet. */
+  c: string;
 }
-/** From light to dark: whoever is quick to follow wears bright clothes, so that a crowd can be read like a map. */
 export const KINDS: Record<Kind, KindDef> = {
-  kid: { name: "小孩", rule: "身邊有 1 個人跟，就跟", needs: 1 },
-  easy: { name: "隨和的人", rule: "身邊有 2 個人跟，就跟", needs: 2 },
-  plain: { name: "路人", rule: "身邊有 3 個人跟，才跟", needs: 3 },
-  stiff: { name: "怕尷尬的人", rule: "身邊有 4 個人跟，才跟", needs: 4 },
-  elder: { name: "老頑固", rule: "身邊有 5 個人跟，才跟", needs: 5 },
-  rebel: { name: "反骨", rule: "只有 1、2 個人跟時才跟，多了就不跟", needs: 1 },
-  star: { name: "網紅", rule: "3 個人跟才跟；他一個抵兩個", needs: 3 },
-  pair: { name: "情侶", rule: "一個跟了，另一個不管在哪都會跟", needs: 3 },
-  band: { name: "街頭藝人", rule: "他跟了，身邊的人都更容易跟", needs: 3 },
-  press: { name: "記者", rule: "帶動他，連鎖多算 5 拍", needs: 3 },
-  guard: { name: "警衛", rule: "不會跟，也不會讓開", needs: 99 },
+  kid: { name: "小孩", rule: "最好帶，1 個人跳就跟", needs: 1, worth: 1, c: "#ffd21f" },
+  easy: { name: "隨和的人", rule: "2 個人跳就跟", needs: 2, worth: 1, c: "#4fdc7c" },
+  plain: { name: "路人", rule: "3 個人跳才跟", needs: 3, worth: 1, c: "#3fa2ff" },
+  stiff: { name: "怕尷尬的人", rule: "4 個人跳才敢跟", needs: 4, worth: 1, c: "#c9d2e0" },
+  elder: { name: "老頑固", rule: "5 個人跳才肯跟，人氣算 3", needs: 5, worth: 3, c: "#d9793a" },
+  rebel: { name: "反骨", rule: "趁身邊只有 1、2 個人跳時帶走他，多了就不跟。人氣算 3", needs: 1, worth: 3, c: "#ff2f3d" },
+  star: { name: "網紅", rule: "他一個抵 3 個人，人氣也算 3", needs: 3, worth: 3, c: "#ff6ac8" },
+  pair: { name: "情侶", rule: "一個跳了，另一半在哪都會跟", needs: 3, worth: 1, c: "#ff8fa6" },
+  band: { name: "街頭藝人", rule: "他一跳，身邊的人都少等 1 個", needs: 3, worth: 1, c: "#ff9a2e" },
+  press: { name: "記者", rule: "帶到他，連鎖 +3", needs: 3, worth: 1, c: "#4fe3ff" },
+  guard: { name: "警衛", rule: "不會跳，也不會讓開", needs: 99, worth: 0, c: "#5a6a86" },
 };
 export const KIND_IDS = Object.keys(KINDS) as Kind[];
+/** Neighbours one of these counts for. */
+export const STAR = 3;
 
-export type MoveId = "clap" | "wave" | "dash" | "whisper" | "stars" | "hype" | "vow" | "call" | "horn" | "turn" | "twin" | "drum";
+export type MoveId = "stomp" | "crackers" | "rockets" | "drum" | "hops" | "wheel" | "lion" | "dragon" | "palanquin" | "bass" | "twin" | "lantern" | "thread";
 export interface MoveDef {
   name: string;
   text: string;
 }
+/** What the Prince can do, as at any temple fair. */
 export const MOVES: Record<MoveId, MoveDef> = {
-  clap: { name: "拍手", text: "帶動中心和身邊 6 人" },
-  wave: { name: "人浪", text: "帶動一整排 9 人" },
-  dash: { name: "穿場", text: "斜斜穿過人群，帶動 9 人" },
-  whisper: { name: "耳語", text: "只帶動 1 人，但從第 10 拍算起" },
-  stars: { name: "點火", text: "隔一個帶動一個，共 7 人" },
-  hype: { name: "起鬨", text: "帶動 1 人，兩圈內的人今晚都更容易跟" },
-  vow: { name: "約定", text: "帶動 7 人，他們絕不變心" },
-  call: { name: "吆喝", text: "帶動 1 人，和四圈內的小孩、隨和的人" },
-  horn: { name: "大聲公", text: "帶動兩圈，共 19 人" },
-  turn: { name: "挖角", text: "帶動 1 人，和三圈內對手的人" },
-  twin: { name: "分身", text: "場子對面同一個位置，也帶動 7 人" },
-  drum: { name: "鼓點", text: "帶動 3 人，這一招熱度 3 倍" },
+  stomp: { name: "踩地", text: "重重一踩，震起 7 人" },
+  crackers: { name: "鞭炮", text: "一整排 9 人，一路炸過去" },
+  rockets: { name: "沖天炮", text: "炸向附近最好帶的 8 人" },
+  drum: { name: "大鼓", text: "帶 1 人，兩圈內每人少等 1 個" },
+  hops: { name: "三連跳", text: "連踩三個地方，各帶 3 人" },
+  wheel: { name: "風火輪", text: "繞一大圈，圍起 12 人" },
+  lion: { name: "舞獅", text: "專挑兩圈內最難帶的 7 人" },
+  dragon: { name: "舞龍", text: "金龍鑽過人群，帶起 15 人" },
+  palanquin: { name: "神轎", text: "從頭衝到尾，帶起一整排" },
+  bass: { name: "重低音", text: "震起整整兩圈，19 人" },
+  twin: { name: "分身", text: "對面也跳下一個你，各震 7 人" },
+  lantern: { name: "天燈", text: "只帶 1 人，但連鎖從 5 算起" },
+  thread: { name: "紅線", text: "帶 1 人，和最近 8 個同一種人" },
 };
 export const MOVE_IDS = Object.keys(MOVES) as MoveId[];
-export const STARTERS: MoveId[] = ["clap", "clap", "clap", "wave", "wave", "dash", "whisper", "hype"];
+export const STARTERS: MoveId[] = ["stomp", "stomp", "stomp", "crackers", "crackers", "rockets", "drum", "hops"];
+/** Acts that come with a whole troupe. */
+export const TROUPE: readonly MoveId[] = ["lion", "dragon", "palanquin"];
 
-/** Moves a night has, moves to choose from, and flops until the crowd goes home. */
-export const TURNS = 5;
+/** Acts a night has, acts to choose from, how often somebody may be pushed, and cold nights until nobody comes any more. */
+export const TURNS = 4;
 export const HAND = 3;
+export const PUSHES = 2;
 export const FLOPS = 3;
-/** People in the square, night by night. */
-export const SIZES = [100, 125, 150, 175, 205, 235, 265, 300, 335, 370, 405, 440] as const;
+/** People in the square, night by night: few enough at first to know every one of them. */
+export const SIZES = [37, 48, 61, 75, 91, 108, 125, 143, 162, 180, 199, 217] as const;
 export const LAST_NIGHT = SIZES.length;
+/** Night on which somebody of a kind comes for the first time: one new face at a time. */
+export const DEBUT: Partial<Record<Kind | "boss", number>> = { stiff: 2, boss: 3, pair: 4, star: 5, elder: 6, band: 7, press: 8, rebel: 9, guard: 10 };
 /**
- * Who comes, by night: shares of the whole crowd in percent; everyone else is plain.
- * The first crowd is only waiting for someone to begin. From the third on no single move carries a whole square, however well it is placed:
- * the crowd is just too stiff for that, and it takes a few fashions of your own until it tips.
+ * Who comes, by night: shares of the whole crowd in percent; everyone else is plain. With a little more than a third of quick ones a dance goes through
+ * the whole square by itself. The crowd stays just short of that, so it takes a good place, a push, and before long a few fashions of your own.
  */
 export const mixOf = (night: number): Partial<Record<Kind, number>> => {
-  const n = Math.min(night, 40), late = Math.max(0, n - 3), fresh = Math.max(0, 3 - n) / 2;
+  const n = Math.min(night, 40), late = Math.max(0, n - 2), on = (k: Kind, share: number) => (n >= DEBUT[k]! ? share : 0);
   return {
-    kid: 3 + 5 * fresh, easy: 9 + 15 * fresh - Math.min(4, late * 0.3), stiff: 26 - 20 * fresh + Math.min(12, late * 0.6), elder: n > 4 ? Math.min(9, (n - 3) * 0.7) : 0,
-    rebel: n > 2 ? 4 : 0, star: n > 3 ? 3 : 0, pair: n > 1 ? 4 : 0, band: n > 4 ? 2 : 0, press: n > 5 ? 2 : 0, guard: n > 6 ? 2 : 0,
+    kid: 8, easy: (n < 3 ? 16 : 19) - Math.min(6, late * 0.3), stiff: on("stiff", 8 + Math.min(18, late * 1.1)), elder: on("elder", 3 + Math.min(8, (n - 6) * 0.5)),
+    pair: on("pair", 5), star: on("star", 2), band: on("band", 2.5), press: on("press", 2), rebel: on("rebel", 4), guard: on("guard", 2),
   };
 };
-/** Share of the crowd that follows at the end, and what the night is worth then. */
-export const SHARES = [
-  { at: 0.25, times: 1.25, name: "有人在跟" },
-  { at: 0.5, times: 1.6, name: "過半了" },
-  { at: 0.75, times: 2.2, name: "擋不住了" },
-  { at: 0.9, times: 3, name: "整片都是" },
-  { at: 1, times: 5, name: "全場" },
-] as const;
-/** Taking someone from a rival counts for this much. */
-export const DEFECT = 2;
-/** Winning over the rival himself, in beats' worth of heat, and how large a circle of his people loses faith. */
-export const CAPTURE = 60;
-export const WHISPER_BEAT = 9;
-export const PRESS_BEATS = 5;
+/** Beats a chain gains by a reporter, and by winning over the rival. */
+export const PRESS = 3;
+export const CAPTURE = 5;
+/** Beats a sky lantern starts out with. */
+export const LANTERN = 4;
+/** What an act is multiplied by when nobody is left standing. */
+export const FULL = 2;
 /** Heat a night has to reach, measured against how bots of different skill really do. */
-export const GOALS = [500, 600, 650, 800, 1400, 1900, 2400, 2800, 3600, 4900, 6800, 10500] as const;
+export const GOALS = [350, 800, 1400, 2400, 3900, 5500, 7700, 10800, 15000, 20000, 26000, 31500] as const;
 /** How far a night went beyond what was asked. */
 export const GLORY = [
   { at: 1, name: "夠熱了", c: "#ffb347" },
@@ -91,61 +95,66 @@ export const GLORY = [
   { at: 16, name: "傳說", c: "#7ff3ff" },
 ] as const;
 export const gloryOf = (heat: number, goal: number) => GLORY.filter((g) => heat >= goal * g.at).length;
-export const ENDLESS = 1.3;
+/** After the last night more is asked for every night, and every night a little more than that. */
+export const ENDLESS = 1.08;
+export const STEEPER = 1.006;
 export const MAX_RANK = 8;
 export const RANK_STEP = 1.15;
 
 export type LawId =
-  | "echo" | "mood" | "trend" | "school" | "loud" | "defect" | "loyal" | "encore" | "wide" | "spark" | "finale" | "full" | "lovers" | "idol"
-  | "party" | "revolt" | "edge" | "domino" | "boom" | "thaw" | "respect" | "early" | "roll" | "cheer" | "foresee" | "gossip" | "charm" | "swarm";
-export interface LawDef { name: string; text: string; max: number }
+  | "school" | "swarm" | "kids" | "idol" | "respect" | "revolt" | "edge" | "lovers" | "spark" | "finale" | "gossip" | "boom" | "scoop" | "encore" | "echo"
+  | "mood" | "thaw" | "trend" | "party" | "hand" | "heave" | "wide" | "quake" | "powder" | "troupe" | "defect" | "loyal" | "full" | "cheer" | "foresee" | "charm";
+export interface LawDef { name: string; text: string; max: number; /** Kind it is about, who has to have been seen before. */ who?: Kind | "boss" }
 export const LAWS: Record<LawId, LawDef> = {
-  echo: { name: "回音", text: "第 10 拍以後，熱度再加一倍", max: 3 },
-  mood: { name: "好心情", text: "隨和的人只要 1 個人跟就跟", max: 1 },
-  trend: { name: "跟風", text: "第 24 拍以後，所有人都更容易跟（再拿提早 6 拍）", max: 3 },
   school: { name: "放學", text: "每晚多來一群小孩", max: 3 },
-  loud: { name: "大嗓門", text: "你直接帶動的人，每人多算 10 拍", max: 3 },
-  defect: { name: "策反", text: "帶走對手的人，熱度再加 4 倍", max: 2 },
-  loyal: { name: "死忠", text: "跟了你的人不會散，也更難被搶", max: 1 },
-  encore: { name: "安可", text: "每晚多一招", max: 3 },
+  swarm: { name: "人多勢眾", text: "每晚多來 25 人", max: 3 },
+  kids: { name: "孩子王", text: "每個小孩，人氣 +1", max: 3 },
+  idol: { name: "追星", text: "網紅變多，每個人氣 +3", max: 2, who: "star" },
+  respect: { name: "敬老", text: "每個老頑固，人氣 +4", max: 2, who: "elder" },
+  revolt: { name: "叛逆期", text: "反骨變多，每個人氣 +4", max: 2, who: "rebel" },
+  edge: { name: "邊緣人", text: "站在最外圈的人，人氣 +1", max: 2 },
+  lovers: { name: "情人節", text: "情侶變多，每個人氣 +2", max: 2, who: "pair" },
+  spark: { name: "起手式", text: "每晚第一招，連鎖 +3", max: 3 },
+  finale: { name: "壓軸", text: "每晚最後一招，熱度 ×2", max: 2 },
+  gossip: { name: "口耳相傳", text: "每一招，連鎖 +1", max: 4 },
+  boom: { name: "炸場", text: "一拍有 8 人以上跟，連鎖多 +1", max: 2 },
+  scoop: { name: "頭條", text: "記者變多，連鎖再 +2", max: 2, who: "press" },
+  encore: { name: "安可", text: "每晚多一招", max: 2 },
+  echo: { name: "回音", text: "連鎖到 8 以上，熱度 ×1.5", max: 3 },
+  mood: { name: "好心情", text: "隨和的人少等 1 個", max: 1 },
+  thaw: { name: "破冰", text: "怕尷尬的人少等 1 個", max: 2, who: "stiff" },
+  trend: { name: "跟風", text: "第 8 拍以後，每個人都少等 1 個（再拿提早 2 拍）", max: 3 },
+  party: { name: "街頭派對", text: "街頭藝人變多，影響到第二圈", max: 1, who: "band" },
+  hand: { name: "貴人", text: "每晚多推 1 次", max: 3 },
+  heave: { name: "用力推", text: "每推一把，連鎖多 +2", max: 2 },
   wide: { name: "多準備", text: "每次多一招可以選", max: 1 },
-  spark: { name: "起手式", text: "每晚第一招，多算 8 拍", max: 2 },
-  finale: { name: "壓軸", text: "每晚最後一招，熱度 3 倍", max: 2 },
-  full: { name: "滿場", text: "全場都跟時，再乘 2", max: 2 },
-  lovers: { name: "情人節", text: "情侶變多，帶動另一半多算 3 拍", max: 2 },
-  idol: { name: "追星", text: "網紅變多，一個抵三個", max: 1 },
-  party: { name: "街頭派對", text: "街頭藝人變多，影響到第二圈", max: 1 },
-  revolt: { name: "叛逆期", text: "反骨變多，而且值 8 倍", max: 2 },
-  edge: { name: "邊緣人", text: "站在最外圈的人，值 4 倍", max: 2 },
-  domino: { name: "骨牌", text: "一拍只有 1、2 個人跟時，值 6 倍", max: 2 },
-  boom: { name: "炸場", text: "一拍有 6 人以上跟，那拍加倍", max: 3 },
-  thaw: { name: "破冰", text: "第 12 拍以後，怕尷尬的人變得跟路人一樣", max: 1 },
-  respect: { name: "敬老", text: "老頑固值 15 倍", max: 2 },
-  early: { name: "見好就收", text: "全場都跟時，每剩一招再加五成", max: 2 },
-  roll: { name: "一氣呵成", text: "連續兩招都超過 6 拍，第二招加倍", max: 2 },
+  quake: { name: "地震", text: "踩地、分身：震到的人，身邊的人都少等 1 個", max: 1 },
+  powder: { name: "加料", text: "鞭炮、沖天炮多帶 4 人", max: 2 },
+  troupe: { name: "大陣頭", text: "舞龍、舞獅、神轎，熱度 ×2", max: 2 },
+  defect: { name: "策反", text: "收服對手時，連鎖再 +5", max: 2, who: "boss" },
+  loyal: { name: "死忠", text: "對手搶不走已經在跳的人", max: 1, who: "boss" },
+  full: { name: "滿場", text: "全場一起跳時，熱度再 ×2", max: 2 },
   cheer: { name: "再來一次", text: "抹掉一次冷場（整局最多兩次）", max: 2 },
-  foresee: { name: "看得遠", text: "多預見 3 拍", max: 2 },
-  gossip: { name: "口耳相傳", text: "每一招都多算 3 拍", max: 3 },
-  charm: { name: "魅力", text: "所有熱度 +25%", max: 99 },
-  swarm: { name: "人多勢眾", text: "每晚多來 30 人，小孩也多", max: 3 },
+  foresee: { name: "看得遠", text: "出招前，多看到 2 拍", max: 2 },
+  charm: { name: "魅力", text: "所有熱度 +30%", max: 99 },
 };
 export const LAW_IDS = Object.keys(LAWS) as LawId[];
 
 export type TroubleId = "rain" | "dark" | "patrol" | "duel" | "cold" | "curfew";
 export const TROUBLES: Record<TroubleId, { name: string; text: string }> = {
-  rain: { name: "下雨", text: "隨和的人躲雨，變得跟路人一樣" },
-  dark: { name: "停電", text: "看不出誰會跟" },
+  rain: { name: "下雨", text: "隨和的人躲雨，要多等 1 個" },
+  dark: { name: "停電", text: "看不到誰還差幾個人" },
   patrol: { name: "巡邏", text: "警衛變多了" },
   duel: { name: "對手叫陣", text: "多一個對手，搶人更兇" },
-  cold: { name: "寒流", text: "身邊不到 3 個人跟的，馬上散掉" },
-  curfew: { name: "宵禁", text: "今晚少兩招" },
+  cold: { name: "寒流", text: "落單的人，跳一下就停" },
+  curfew: { name: "宵禁", text: "今晚少一招" },
 };
 export const TROUBLE_IDS = Object.keys(TROUBLES) as TroubleId[];
 /** Nights that bring trouble. The last one always brings a duel. */
 export const TROUBLE_EVERY = 4;
 
 /**
- * The crowd that follows cannot grow beyond everybody, while what is asked for grows for ever. From this night on the temple offers a way out:
+ * The crowd cannot grow beyond everybody, while what is asked for grows for ever. From this night on the temple offers a way out:
  * two wooden blocks are thrown, and the gods say yes, laugh, or say no. It is never the last chance that is put at stake.
  */
 export const ASK_FROM = 15;
@@ -160,18 +169,19 @@ export const CUPS: Record<Cup, { name: string; text: string; odds: number }> = {
   no: { name: "陰筊", text: "神明不答應", odds: 0.25 },
 };
 
-export type SecretId = "all" | "alone" | "long" | "late" | "both" | "clean" | "lovers" | "rebels" | "elders" | "once" | "thrice" | "cat" | "whisper" | "legend";
+export type SecretId = "all" | "alone" | "long" | "late" | "both" | "clean" | "lovers" | "rebels" | "elders" | "once" | "thrice" | "cat" | "lantern" | "shove" | "legend";
 export const SECRETS: Record<SecretId, { name: string; hint: string; done: string }> = {
-  all: { name: "一呼百應", hint: "讓所有人都跟", done: "全場都跟了你" },
-  once: { name: "一招就夠", hint: "只用一招，就讓全場都跟", done: "第一招就帶動全場" },
-  whisper: { name: "竊竊私語", hint: "有些事，小聲說就好", done: "一句耳語，傳了 100 個人" },
-  long: { name: "停不下來", hint: "一招能傳多遠？", done: "一招連鎖 50 拍" },
+  all: { name: "一呼百應", hint: "讓所有人都跳", done: "全場一起跳" },
+  once: { name: "一招就夠", hint: "只用一招，就讓全場都跳", done: "第一招就帶動全場" },
+  lantern: { name: "星星之火", hint: "一盞燈，能點亮多少人？", done: "一盞天燈，帶起 40 個人" },
+  long: { name: "停不下來", hint: "一招能傳多遠？", done: "一招連鎖到 20" },
+  shove: { name: "臨門一腳", hint: "快斷的時候，別太早放棄", done: "推一把，又連了 6 拍" },
   late: { name: "最後一刻", hint: "別太早放棄對手", done: "用最後一招收服對手" },
   both: { name: "一箭雙鵰", hint: "對手多的時候，機會也多", done: "一招收服兩個對手" },
-  lovers: { name: "有情人", hint: "情侶不管多遠都會跟", done: "一招帶動 6 對情侶" },
-  rebels: { name: "一起反骨", hint: "反骨的人湊在一起，還算反骨嗎？", done: "一招帶動 10 個反骨" },
-  elders: { name: "老當益壯", hint: "最難的人，最值得等", done: "一招帶動 12 個老頑固" },
-  alone: { name: "沒人理你", hint: "天亮時，只剩你一個", done: "一整晚，沒有人留下來跟你" },
+  lovers: { name: "有情人", hint: "情侶不管多遠都會跟", done: "一招帶動 4 對情侶" },
+  rebels: { name: "一起反骨", hint: "反骨的人湊在一起，還算反骨嗎？", done: "一招帶動 5 個反骨" },
+  elders: { name: "老當益壯", hint: "最難的人，最值得等", done: "一招帶動 8 個老頑固" },
+  alone: { name: "沒人理你", hint: "天亮時，只剩你一個", done: "一整晚，沒有人跟你跳" },
   clean: { name: "從不冷場", hint: "一次都別失手", done: "十二個晚上，沒有一次冷場" },
   thrice: { name: "連三聖筊", hint: "神明連續答應三次", done: "連擲三個聖筊" },
   cat: { name: "貓不從眾", hint: "廣場上有誰，怎麼樣都不跟？", done: "你摸了那隻誰也不跟的貓" },

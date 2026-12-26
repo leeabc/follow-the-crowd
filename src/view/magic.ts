@@ -9,15 +9,45 @@ export const hue = (h: number, k = 1.2): P3 => [(1.05 + Math.cos(h)) * k, (1.05 
 
 /** Somebody gives in: a star over their head, and a little of their colour thrown into the air. */
 export function pop(sp: Sparks, x: number, z: number, c: P3, big: number) {
-  sp.add({ look: "star", p: [x, 1.7, z], v: [0, 1.1, 0], w: 0.5 + 0.25 * big, h: 0.5 + 0.25 * big, life: 0.45, c: scaled(c, 1.7, 0.1) });
-  for (let i = 0; i < 1 + big; i++) sp.add({ look: "ember", p: [x + between(-0.3, 0.3), 1.2, z], v: [between(-1.4, 1.4), between(2, 4.2), between(-1, 1)], w: 0.1, h: 0.1, life: between(0.5, 0.9), c: scaled(c, 1.6), weight: 0.6, drag: 1 });
+  sp.add({ look: "star", p: [x, 1.7, z], v: [0, 1.4, 0], w: 0.55 + 0.3 * big, h: 0.55 + 0.3 * big, life: 0.45, c: scaled(c, 1.15, 0.03) });
+  for (let i = 0; i < 2 + 2 * big; i++) sp.add({ look: "ember", p: [x + between(-0.3, 0.3), 1.2, z], v: [between(-1.8, 1.8), between(2.4, 5), between(-1.2, 1.2)], w: 0.12, h: 0.12, life: between(0.5, 0.9), c: scaled(c, 1.2), weight: 0.6, drag: 1 });
 }
 /** Grains thrown up from the ground under many who join at once. */
 export const spray = (sp: Sparks, x: number, z: number, c: P3, n: number, power = 1) =>
-  sp.grains({ at: [x, 0.8, z], n, spread: 1.2, way: [0, 1], cone: 0.7, depth: 0.7, slow: 2 * power, fast: 7 * power, life: 1.6, c: scaled(c, 0.5), to: scaled(c, 1.1, 0.2), size: 0.035, weight: 0.65, drag: 0.9, bounce: 0.35 });
+  sp.grains({ at: [x, 0.6, z], n, spread: 1.2, way: [0, 1], cone: 0.75, depth: 0.7, slow: 2 * power, fast: 8 * power, life: 1.6, c: scaled(c, 0.5), to: scaled(c, 1.1, 0.2), size: 0.035, weight: 0.65, drag: 0.9, bounce: 0.35 });
 /** A pillar of light on one place, seen from above as well. */
-export function spotlight(sp: Sparks, x: number, z: number, c: P3, life: number, h = 5) {
-  sp.add({ look: "beam", p: [x, h * 0.9, z], w: 0.9, h, life, c, a: 0.9 });
+export const pillar = (sp: Sparks, x: number, z: number, c: P3, life: number, h = 5) => sp.add({ look: "beam", p: [x, h * 0.9, z], w: 0.9, h, life, c, a: 0.9 });
+/** A light that flies from one place to another in a bow, and is there after `time` seconds. */
+export function arc(sp: Sparks, a: P3, b: P3, c: P3, time: number, high: number, size = 0.2) {
+  sp.add({ look: "wisp", p: [...a], w: size, h: size, life: time, c, trail: scaled(c, 0.5), path: (k, p) => {
+    for (const i of [0, 1, 2] as const) p[i] = a[i] + (b[i] - a[i]) * k;
+    p[1] += high * 4 * k * (1 - k);
+  } });
+}
+/** Dust driven outwards along the ground by something heavy. */
+export function dust(sp: Sparks, x: number, z: number, power: number) {
+  for (let i = 0, n = 5 + 14 * power; i < n; i++) {
+    const a = (i / n) * 6.283 + between(-0.2, 0.2), f = between(3.5, 7) * (0.5 + power * 0.7);
+    sp.add({ look: "dust", p: [x + Math.cos(a) * 0.4, 0.2, z + Math.sin(a) * 0.4], v: [Math.cos(a) * f, between(0.3, 1.2), Math.sin(a) * f], w: 0.34, h: 0.28, grow: 2.2, drag: 3.6, life: between(0.6, 1.1), c: [0.78, 0.64, 0.56], a: 0.5, spin: between(-1, 1) });
+  }
+}
+/** Bits of paving that jump out of the ground. */
+export function rubble(sp: Sparks, x: number, z: number, power: number) {
+  for (let i = 0, n = 6 + 18 * power; i < n; i++) {
+    const a = between(0, 6.283), f = between(1.5, 5) * (0.6 + power * 0.5), s = between(0.05, 0.13);
+    sp.add({ look: "chip", p: [x + Math.cos(a) * 0.5, 0.2, z + Math.sin(a) * 0.5], v: [Math.cos(a) * f, between(4, 9) * (0.6 + power * 0.4), Math.sin(a) * f], w: s, h: s, life: between(0.6, 1.1), c: [0.42, 0.34, 0.33], weight: 2, turn: between(0, 6), spin: between(-14, 14) });
+  }
+}
+/** A breath of fire that is left behind. */
+export function flame(sp: Sparks, x: number, y: number, z: number, n: number, up = 0) {
+  for (let i = 0; i < n; i++) {
+    const s = between(0.14, 0.34);
+    sp.add({ look: "wisp", p: [x + between(-0.2, 0.2), y + between(-0.15, 0.15), z + between(-0.2, 0.2)], v: [between(-0.5, 0.5), up + between(-0.6, 0.6), between(-0.5, 0.5)], w: s, h: s, life: between(0.25, 0.6), c: i % 2 ? [2.6, 0.7, 0.1] : [2.6, 1.5, 0.35], a: 0.85 });
+  }
+}
+/** Red and gold paper from firecrackers. */
+export function papers(sp: Sparks, x: number, z: number, n: number) {
+  for (let i = 0; i < n; i++) sp.add({ look: "petal", p: [x, 0.5, z], v: [between(-3.4, 3.4), between(3, 8), between(-2.6, 2.6)], w: 0.09, h: 0.12, life: between(1, 2.2), c: Math.random() < 0.75 ? [1.1, 0.07, 0.05] : [1.2, 0.75, 0.15], weight: 0.45, drag: 1.9, turn: between(0, 6), spin: between(-9, 9) });
 }
 /** A rope of light between the two halves of a couple. */
 export function tie(sp: Sparks, a: { x: number; z: number }, b: { x: number; z: number }, c: P3) {

@@ -26,7 +26,7 @@ bun run example        # 在專案根目錄執行，產生 dist/example.html
 | `gpu/` | 仿 WebGPU 的一層薄介面，`open(canvas, GLSL)` 會挑合適的底層：WebGPU，或 WebGL2 |
 | `Renderer` | 陰影、多重取樣、環境光遮蔽、體積霧、景深、泛光、調色。遊戲覆寫 `sums`、`shadows`、`solids`、`haze`、`panes`、`air` 加入自己的東西 |
 | `Board` | 燈光照在周圍的一張光照圖，可以直立（房子的窗）或平放（廣場的地面），用 `lay()` 選擇 |
-| `Sparks` | 一般的光點、光柱、圖示等，最多 3,200 個 |
+| `Sparks` | 一般的光點、光柱、探照燈、圖示等，最多 3,200 個 |
 | `Swarm` | 大量粒子。`emit({ at, n, life, … })` 只說在哪裡噴多少，其餘由顯示卡負責 |
 | `Pace` | 維持每秒 60 格：`tune()` 開場量出適合的畫質，玩到一半變慢就降階；在停頓處呼叫 `adapt()`，量到有餘裕才升階 |
 | `Kit` | 建模工具，含 16 種材質、倒角、烘焙的環境光遮蔽與距離簡化 |
