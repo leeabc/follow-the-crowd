@@ -33,7 +33,7 @@ const SPOT: VertexLayout = { stride: MARK_FLOATS * 4, instanced: true, attribute
 /** Room for grains on a machine on a desk and on one in the hand. */
 const DESK = 131072, HAND = 49152;
 /** From this many on, nobody on the screen is large enough for their buttons to be counted. */
-const MANY_FOLK = 230;
+const MANY_FOLK = 150;
 const CROWD = new Set<string>(CAST), far = (name: string) => `${name} far`;
 /** The camera sinks from high over the crowd to just above their heads, but never goes round to the other side. */
 const inHand = (): Sight => ({ least: 14 / (Math.min(innerWidth, innerHeight) * Math.min(2, devicePixelRatio || 1)), lean: 0.62, from: [0, 0.5, 0.866] });
@@ -101,7 +101,9 @@ export class Engine extends Renderer {
   private people(p: Pass, pipe: Pipeline, shadow: boolean) {
     const many = this.now.bins.reduce((sum, b) => sum + b.n, 0) > MANY_FOLK;
     this.now.bins.forEach(({ n }, i) => {
-      const name = CAST[i]!, m = n ? this.meshes.get(name !== "prince" && (many || shadow) ? far(name) : name) : null;
+      if (!n) return;
+      // Whoever has not been built yet sends the first of their kind.
+      const name = CAST[i]!, as = (who: string) => this.meshes.get(who !== "prince" && (many || shadow) ? far(who) : who), m = as(name) ?? as(name.split(" ")[0]!);
       // Eyes and buttons cast no shadow that anybody could see.
       if (m) p.use(pipe).push("P", m.paint).mesh([m.vertices, this.folk[i]!], m.index).draw(shadow ? m.cuts.at(-1)! : m.count, n);
     });

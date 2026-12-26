@@ -420,7 +420,7 @@ function title() {
   point(null);
   idle = newGame((Math.random() * 1e6) | 0);
   // Willing people only, so that every touch is a celebration.
-  idle.crowd.forEach((p, i) => p.mate < 0 && (p.kind = (["easy", "plain", "kid", "easy", "star", "plain", "band", "easy", "elder", "plain", "rebel"] as const)[i % 11]!));
+  idle.crowd.forEach((p, i) => p.mate < 0 && (p.kind = (["easy", "plain", "kid", "stiff", "star", "plain", "band", "easy", "elder", "press", "rebel", "kid"] as const)[i % 12]!));
   stage.cups = null;
   stage.view = "title";
   stage.show(idle, false);
@@ -486,7 +486,7 @@ function folk() {
     ${run ? `<h2>今晚有誰</h2>` : `<div class="tabs"><button class="btn" aria-selected="true">人物</button><button class="btn" data-do="secrets">祕密 ${save.secrets.length}／${Object.keys(SECRETS).length}</button></div>`}
     <p>腳下有幾格，就要等幾個人跳。</p>
     <ul class="folk">${list.map((id) => (known(id) || here
-      ? `<li><canvas width="240" height="240" data-who="${id}"></canvas><div><b>${about(id === "boss" ? "plain" : id, id === "boss").name}${here ? `<i>${here.get(id)} 人</i>` : ""}</b>${about(id === "boss" ? "plain" : id, id === "boss").rule}</div>${id === "guard" ? "" : ring(id === "boss" ? 4 : KINDS[id].needs, 0, id === "boss" ? "#8a6bff" : KINDS[id].c)}</li>`
+      ? `<li><canvas width="240" height="240" data-who="${id}"${save.calm ? "" : " data-many"}></canvas><div><b>${about(id === "boss" ? "plain" : id, id === "boss").name}${here ? `<i>${here.get(id)} 人</i>` : ""}</b>${about(id === "boss" ? "plain" : id, id === "boss").rule}</div>${id === "guard" ? "" : ring(id === "boss" ? 4 : KINDS[id].needs, 0, id === "boss" ? "#8a6bff" : KINDS[id].c)}</li>`
       : `<li class="no"><span></span><div><b>？</b>還沒遇過</div></li>`)).join("")}</ul></div>`);
 }
 function secrets() {
@@ -654,3 +654,4 @@ await stage.tune();
 title();
 stage.update(0);
 stage.start();
+stage.invite();

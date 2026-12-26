@@ -10,7 +10,7 @@ import { GLORY } from "../content.ts";
 import type { MoveId, TroubleId } from "../content.ts";
 import { Engine, LAMPS, MOON } from "../gfx/engine.ts";
 import type { Frame } from "../gfx/engine.ts";
-import { CAST } from "../gfx/models/people.ts";
+import { CAST, ITEMS, LOOKS } from "../gfx/models/people.ts";
 import type { Who } from "../gfx/models/people.ts";
 import { KEY, lightAt } from "../gfx/nightlight.ts";
 import type { State } from "../rules.ts";
@@ -386,7 +386,7 @@ export class Stage {
     switch (this.view) {
       // Behind the last of them there has to be room for the Prince as well.
       case "play": return this.fit(tall ? 0.95 : PITCH.play, [...rim(16, 1, 0), ...rim(16, 0.96, 1.2), [-1.5, 2.7, -b * 0.92], [1.5, 2.7, -b * 0.92]], 1.02);
-      case "title": return this.fit(tall ? 0.34 : PITCH.title, [[-a * (tall ? 0.8 : 1), 0, b * 0.7], [a * (tall ? 0.8 : 1), 0, b * 0.7], [-7, 12.5, -b - 10], [7, 12.5, -b - 10], [0, 0, b + 0.5]], 1);
+      case "title": return this.fit(tall ? 0.34 : PITCH.title, [[-a * (tall ? 0.8 : 1), 0, b * 0.7], [a * (tall ? 0.8 : 1), 0, b * 0.7], [-6, 10.6, -b - 10], [6, 10.6, -b - 10], [0, 0, b + 0.5]], 1);
       case "feast": return this.fit(tall ? 0.42 : PITCH.feast, [...rim(12, tall ? 0.9 : 0.94, 0), [-3, 7.2, -b - 10], [3, 7.2, -b - 10]], 1, { top: tall ? this.insets.top : 0, right: 0, bottom: innerHeight * 0.05, left: 0 });
       case "table": return this.fit(tall ? 0.62 : PITCH.table, [[-2.4, 0.7, this.altar], [2.4, 0.7, this.altar], [0, 0.3, this.altar + 2.6], [0, 3.6, this.altar - 1]], 1.02);
     }
@@ -471,20 +471,21 @@ export class Stage {
   /** What stands before the painter instead of a person. */
   private still: Draw[] = [];
   /** Somebody, or the emblem of an act, in front of the night. */
-  portrait(of: Who | MoveId): Promise<HTMLCanvasElement> {
-    const kept = this.portraits.get(of) ?? this.paint(of);
-    this.portraits.set(of, kept);
+  /** `look` is which of the people of that kind, as often round as is asked for. */
+  portrait(of: Who | MoveId, look = 0): Promise<HTMLCanvasElement> {
+    const looks = of in EMBLEMS ? 1 : of === "pair" ? LOOKS.pair.length / 2 : LOOKS[of as Who].length, key = `${of} ${look % looks}`, kept = this.portraits.get(key) ?? this.paint(of, look % looks);
+    this.portraits.set(key, kept);
     return kept;
   }
-  private async paint(of: Who | MoveId) {
-    const emblem = of in EMBLEMS ? EMBLEMS[of as MoveId] : null;
-    await this.g.load(emblem ? (emblem.mesh ?? "prince") : of);
+  private async paint(of: Who | MoveId, look: number) {
+    const emblem = of in EMBLEMS ? EMBLEMS[of as MoveId] : null, both = of === "pair" ? [look * 2, look * 2 + 1] : [look];
+    await Promise.all(emblem ? [this.g.load(emblem.mesh ?? "prince")] : both.map((i) => this.g.load(LOOKS[of as Who][i]!)));
     const { promise, resolve } = Promise.withResolvers<HTMLCanvasElement>();
     this.studio.push(() => {
       this.people.clear();
       if (!emblem) {
-        this.people.sit(of as Who);
-        return resolve(of === "pair" ? this.sitting(1.5, 0.74) : of === "boss" ? this.sitting(1.66, 0.81) : of === "prince" ? this.sitting(1.5, 0.62) : this.sitting(1.02, 0.5));
+        both.forEach((i, side) => this.people.sit(of as Who, null, both.length > 1 ? side * 0.72 - 0.36 : 0, 0, both.length > 1 ? 0.2 - side * 0.4 : 0.32, i));
+        return resolve(of === "pair" ? this.sitting(1.62, 0.75) : of === "boss" ? this.sitting(1.7, 0.84) : of === "prince" ? this.sitting(1.5, 0.66) : this.sitting(1.24, 0.6));
       }
       for (const p of emblem.prince ?? []) this.people.sit("prince", p.dance, p.x, p.y, p.yaw);
       this.still = (emblem.model ?? []).map((m) => ({ mesh: emblem.mesh!, model: trs(m.at, m.turn, m.size), lit: 1 }));
@@ -522,8 +523,12 @@ export class Stage {
   get altar() {
     return -this.people.round[1] - 0.6;
   }
-  /** Everything this scene is made of, for the loading screen. */
+  /** Everything this scene is made of and somebody of every kind, for the loading screen. */
   get needs(): string[] {
-    return [...new Set([...CAST, ...this.props.map((p) => p.mesh), ...LENT, "crate", "cup", "tray"])];
+    return [...new Set([...this.people.faces, ...Object.values(LOOKS).map((looks) => looks[0]!), ...ITEMS, ...this.props.map((p) => p.mesh), ...LENT, "crate", "cup", "tray"])];
+  }
+  /** Fetches everybody else while the title is being looked at. */
+  invite() {
+    for (const name of CAST) void this.g.load(name);
   }
 }

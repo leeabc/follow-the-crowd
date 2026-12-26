@@ -344,10 +344,15 @@ export class Kit {
     return this.lathe(Array.from({ length: n + 1 }, (_, i) => [Math.max(0, Math.sin((i / n) * Math.PI)) * r, (1 - Math.cos((i / n) * Math.PI)) * r * q] as const), seg, o);
   }
 
-  /** Round bar along a path; `r2` tapers it. Closed paths meet themselves. */
-  tube(way: readonly V3[], r: number, o: { m?: string; sides?: number; r2?: number; closed?: boolean } = {}) {
+  /** Round bar along a path; `r2` tapers it, `soft` rounds off its far end. Closed paths meet themselves. */
+  tube(way: readonly V3[], r: number, o: { m?: string; sides?: number; r2?: number; closed?: boolean; soft?: boolean } = {}) {
     this.use(o.m);
-    const { r2 = r, closed = false } = o, path = closed ? this.straight([...way, way[0]!]).slice(0, -1) : this.straight(way), sides = this.round(Math.max(r, r2), o.sides ?? 6, 4), n = path.length, rings: number[][] = [];
+    const { r2 = r, closed = false } = o, path: V3[] = closed ? this.straight([...way, way[0]!]).slice(0, -1) : [...this.straight(way)], sides = this.round(Math.max(r, r2), o.sides ?? 6, 4), rings: number[][] = [], girth = path.map((_, i) => r + ((r2 - r) * i) / Math.max(1, path.length - 1));
+    if (o.soft) {
+      const a = path.at(-2)!, b = path.at(-1)!, t = norm([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+      for (const [along, wide] of [[0.62, 0.78], [0.96, 0.28]] as const) path.push([b[0] + t[0] * r2 * along, b[1] + t[1] * r2 * along, b[2] + t[2] * r2 * along]), girth.push(r2 * wide);
+    }
+    const n = path.length;
     let up: P3 = [0, 1, 0];
     for (let i = 0; i < n; i++) {
       const p = path[i]!, a = path[closed ? (i + n - 1) % n : Math.max(0, i - 1)]!, b = path[closed ? (i + 1) % n : Math.min(n - 1, i + 1)]!, t = norm([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
@@ -355,7 +360,7 @@ export class Kit {
       // Carry the last side direction along, so the bar never twists.
       const dot = up[0] * t[0] + up[1] * t[1] + up[2] * t[2], u = norm([up[0] - t[0] * dot, up[1] - t[1] * dot, up[2] - t[2] * dot]), v: P3 = [t[1] * u[2] - t[2] * u[1], t[2] * u[0] - t[0] * u[2], t[0] * u[1] - t[1] * u[0]];
       up = u;
-      const R = r + ((r2 - r) * i) / Math.max(1, n - 1), ring: number[] = [];
+      const R = girth[i]!, ring: number[] = [];
       for (let j = 0; j <= sides; j++) {
         const q = (j / sides) * Math.PI * 2, c = Math.cos(q), s = Math.sin(q), N: P3 = [u[0] * c + v[0] * s, u[1] * c + v[1] * s, u[2] * c + v[2] * s];
         ring.push(this.vert([p[0] + N[0] * R, p[1] + N[1] * R, p[2] + N[2] * R], N, j / sides, i / n));

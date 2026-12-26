@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { CUTS, Kit } from "@leeabc/engine/kit";
 import type { Sight } from "@leeabc/engine/kit";
-import { MOVE_IDS } from "../src/content.ts";
 import { MODELS } from "../src/gfx/models.ts";
-import { CAST } from "../src/gfx/models/people.ts";
+import { KIND_IDS, MOVE_IDS } from "../src/content.ts";
+import { CAST, LOOKS } from "../src/gfx/models/people.ts";
 import { reach, square, newGame } from "../src/rules.ts";
 import { layout } from "../src/view/yard.ts";
 import { EMBLEMS, LENT } from "../src/view/emblems.ts";
@@ -26,14 +26,19 @@ test("every model can be built, on a desk and for a phone, and refers to no corn
   }
 }, 60_000);
 
-// There are more than five hundred of them.
+// There are more than two hundred of them at once.
 test("people are light, and lighter still from afar, but everyone keeps their height", () => {
   for (const name of CAST) {
-    const near = built(name), far = built(name, { least: 0.032, lean: Math.PI });
-    expect(near.index.length / 3, name).toBeLessThan(name === "prince" ? 7000 : 1300);
-    expect(far.index.length / 3, name).toBeLessThan(name === "prince" ? 3500 : 650);
+    const near = built(name), far = built(name, { least: 0.032, lean: Math.PI }), [most, few] = name === "prince" ? [24_000, 6500] : name === "boss" ? [4500, 1600] : [3450, 1300];
+    expect(near.index.length / 3, name).toBeLessThanOrEqual(most);
+    expect(far.index.length / 3, name).toBeLessThanOrEqual(few);
     expect(Math.abs(far.max[1] - near.max[1]), name).toBeLessThan(0.06);
   }
+});
+
+test("there are several people of every kind, and lovers come in twos", () => {
+  for (const kind of KIND_IDS) expect(LOOKS[kind].length, kind).toBeGreaterThan(1);
+  expect(LOOKS.pair.length % 2).toBe(0);
 });
 
 test("whatever an act brings along, or shows on its card, is a model", () => {

@@ -45,11 +45,13 @@ export function layout([a, b]: readonly [number, number], tall: boolean): { prop
   lamps.push({ x: 0, z: back + 0.5, r: 4.6, c: WARM });
   // Stalls stand along the sides, with their keepers behind them, and look in on the crowd.
   const stalls: [string, number, number][] = tall ? [["stallA", 214, 2.6], ["stallB", 326, 2.6]] : [["stallA", 207, 2.7], ["stallB", 183, 2.7], ["stallC", 333, 2.7], ["stallD", 357, 2.7], ["stallE", 159, 2.8]];
-  for (const [mesh, deg, out] of stalls) {
+  for (const [i, [mesh, deg, out]] of stalls.entries()) {
     const [x, z] = round(deg, out), yaw = Math.atan2(-x * 0.8, -z * 0.5 + 5), back_ = 0.75;
     put(mesh, x, z, yaw, 0, mesh === "stallB" ? { smoke: { at: [0, 1.5, 0], rate: 5, c: [0.7, 0.66, 0.6] } } : {});
     lamps.push({ x: x + Math.sin(yaw) * 1.4, z: z + Math.cos(yaw) * 1.4, r: 2.6, c: mesh === "stallD" ? WHITE : WARM });
     extras.push({ who: "vendor", x: x - Math.sin(yaw) * back_, z: z - Math.cos(yaw) * back_, face: yaw });
+    // Whoever has bought something stays beside the stall to eat it and to watch.
+    for (const s of i % 2 ? [-1] : [-1, 1]) extras.push({ who: "guest", x: x + Math.sin(yaw) * 0.45 + s * 1.75 * Math.cos(yaw), z: z + Math.cos(yaw) * 0.45 - s * 1.75 * Math.sin(yaw), face: yaw - s * 0.3 });
   }
   // Masts at the four corners carry the ropes of lanterns.
   const mast = tall ? { x: a + 1.4, z: b * 0.62 } : { x: a * 0.86 + 1.6, z: b * 0.74 + 1 };

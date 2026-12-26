@@ -1,6 +1,8 @@
 /** What only this square needs to draw: its night sky, its paving, the people, the marks at their feet and the haze between the lamps. The rest comes with the engine. */
 import { DEPTH, ENGINE, FRAME, FULL, HEAD, LIGHT, library, NOISE, PAINT, SHADOW, SKY, swarmShaders } from "@leeabc/engine";
-import { DYE, HINGE, WHO } from "./models/people.ts";
+import { FACE, HEAD as SKULL, ROYAL, SNOUT } from "./face.ts";
+import { DYE, HINGE, PALM } from "./models/chibi.ts";
+import { WHO } from "./models/people.ts";
 
 const n3 = (v: readonly number[]) => v.map((x) => x.toFixed(4)).join(", ");
 
@@ -72,7 +74,7 @@ struct V { @builtin(position) at: vec4f, @location(0) q: vec2f, @location(1) @in
   /* Cells lie on a dark band of their own, or nobody could tell their colours on a lit floor. */
   if (k >= 8) { let n = f32(k / 8 - 1); let lit = f32(k % 8); let turn = fract(atan2(v.q.x, v.q.y) / 6.2832 + .5) * n; let i = floor(turn); let on = step(i + .5, lit); let along = (abs(fract(turn) - .5) - .5) / n * 6.2832 * .8; let gap = .10 * step(1.5, n);
     let edge = max(abs(r - .79) - .13, along + gap); let fill = ss(w, -w, edge); let band = ss(.21 + w, .21 - w, abs(r - .79)); let beat = select(1., .7 + .5 * sin(T * 7.), n - lit < 1.5 && lit > .5);
-    let c = v.c.rgb * v.c.a * beat; return vec4f(enc(c * (fill * mix(.26, 1.25, on) + exp(-max(edge, 0.) * 14.) * .12 * on)), band * .72 * min(1., v.c.a)); }
+    let c = v.c.rgb * v.c.a * beat; return vec4f(enc(c * (fill * mix(.38, 1.4, on) + exp(-max(edge, 0.) * 14.) * .12 * on)), band * .72 * min(1., v.c.a)); }
   switch k {
     case 0: { a = exp(-r * r * 3.2) * ss(1., .6, r); }
     case 1: { a = ss(.10 + w, .10, abs(r - .84)) + exp(-r * r * 3.) * .22; }
@@ -88,27 +90,29 @@ struct V { @builtin(position) at: vec4f, @location(0) q: vec2f, @location(1) @in
 
 /** The people and their animals, posed here from a handful of numbers each. */
 const FOLK = `${HEAD}${FRAME}
-struct V { @builtin(position) at: vec4f, @location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) rest: vec3f, @location(3) @interpolate(flat, either) mat: u32, @location(4) @interpolate(flat, either) look: vec4f, @location(5) @interpolate(flat, either) own: vec4f, @location(6) @interpolate(flat, either) dull: f32 }
+struct V { @builtin(position) at: vec4f, @location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) rest: vec3f, @location(3) @interpolate(flat, either) mat: u32, @location(4) @interpolate(flat, either) look: vec4f, @location(5) @interpolate(flat, either) own: vec4f, @location(6) @interpolate(flat, either) dull: f32, @location(7) @interpolate(flat, either) mood: f32 }
 fn rx(a: f32) -> mat3x3f { let s = sin(a); let c = cos(a); return mat3x3f(1., 0., 0., 0., c, s, 0., -s, c); }
 fn ry(a: f32) -> mat3x3f { let s = sin(a); let c = cos(a); return mat3x3f(c, 0., -s, 0., 1., 0., s, 0., c); }
 fn rz(a: f32) -> mat3x3f { let s = sin(a); let c = cos(a); return mat3x3f(c, s, 0., -s, c, 0., 0., 0., 1.); }
-/* at: place, size. turn: yaw, lean forward, lean sideways, crouch. arms: left up and out, right up and out. gait: stride, phase, nod, head turned. look: two lots, how lit, who. own: light carried. air: thrown over forwards and sideways, stretched, how much they stand back. */
+/* at: place, size. turn: yaw, lean forward, lean sideways, crouch. arms: left up and out, right up and out. gait: stride, phase, nod, head turned. look: two lots, how lit, who. own: light carried. air: thrown over forwards, the mood on their face, stretched, how much they stand back. */
 @vertex fn vs(@location(0) pos: vec3f, @location(1) nrm: vec4f, @location(2) uv: vec2f, @location(3) tag: vec4f, @location(4) at: vec4f, @location(5) turn: vec4f, @location(6) arms: vec4f, @location(7) gait: vec4f, @location(8) look: vec4f, @location(9) own: vec4f, @location(10) air: vec4f) -> V {
   var p = pos; var n = nrm.xyz; let part = u32(tag.y * 255. + .5); let who = u32(look.w + .5); let w = sin(gait.y) * gait.x;
   var h = vec3f(0.); var m = mat3x3f(1., 0., 0., 0., 1., 0., 0., 0., 1.);
-  if (who == ${WHO.indexOf("cat")}u || who == ${WHO.indexOf("dog")}u) { let hip = select(${HINGE.cat.toFixed(2)}, ${HINGE.dog.toFixed(2)}, who == ${WHO.indexOf("dog")}u); let paw = part == 6u || part == 7u;
-    if (paw) { h = vec3f(0., hip, select(-.13, .13, p.z > 0.)); m = rx(select(-w, w, part == 6u) * .42); } else if (part == 8u) { h = vec3f(0., hip + .1, -.16); m = ry(arms.x); } else if (part == 5u) { h = vec3f(0., hip + .1, .12); m = ry(gait.w) * rx(gait.z); }
+  if (who == ${WHO.indexOf("cat")}u || who == ${WHO.indexOf("dog")}u) { let hip = ${HINGE.paw.toFixed(2)}; let paw = part == 6u || part == 7u;
+    if (paw) { h = vec3f(0., hip, select(-.09, .09, p.z > 0.)); m = rx(select(-w, w, part == 6u) * .42); } else if (part == 8u) { h = vec3f(0., hip + .06, -.13); m = ry(arms.x); } else if (part == 5u) { h = vec3f(0., hip + .06, .07); m = ry(gait.w) * rx(gait.z); }
     p = m * (p - h) + h; n = m * n; if (!paw || p.z < 0.) { p.y = max(p.y - turn.w * select(saturate(.6 - p.z * 2.), 1., paw) * hip * .62, 0.); } }
   else { switch part {
       case 1u, 2u: { h = vec3f(0., ${HINGE.hip.toFixed(2)}, 0.); m = rx(select(w, -w, part == 1u) * .75); }
-      case 3u: { h = vec3f(${n3(HINGE.shoulder)}, 0.); m = rz(arms.y) * rx(-arms.x); }
-      case 4u: { h = vec3f(-${n3(HINGE.shoulder)}, 0.); m = rz(-arms.w) * rx(-arms.z); }
+      case 3u: { h = vec3f(${n3(HINGE.shoulder)}, 0.); m = rx(-arms.x) * rz(arms.y); }
+      case 4u: { h = vec3f(-${n3(HINGE.shoulder)}, 0.); m = rx(-arms.z) * rz(-arms.w); }
       case 5u: { h = vec3f(0., ${HINGE.neck.toFixed(2)}, 0.); m = ry(gait.w) * rx(gait.z); }
+      case 9u: { let palm = vec3f(${n3(PALM)}) - vec3f(${n3(HINGE.shoulder)}, 0.); p += rx(-arms.x) * rz(arms.y) * palm - palm; }
+      case 10u: { let palm = (vec3f(${n3(PALM)}) - vec3f(${n3(HINGE.shoulder)}, 0.)) * vec3f(-1., 1., 1.); p += rx(-arms.z) * rz(-arms.w) * palm - palm; }
       default: {} }
     p = m * (p - h) + h; n = m * n; if (part != 1u && part != 2u) { let b = rz(turn.z) * rx(turn.y); let q = vec3f(0., ${HINGE.hip.toFixed(2)}, 0.); p = b * (p - q) + q; n = b * n; } p.y *= 1. - .3 * turn.w; }
   /* Whoever is thrown into the air turns over about their middle, and is squashed when they land. */
-  let c = vec3f(0., .5, 0.); let tumble = rz(air.y) * rx(air.x); p = tumble * (p - c) + c; n = tumble * n; p *= vec3f(1. - air.z * .5, 1. + air.z, 1. - air.z * .5);
-  let M = ry(turn.x); let q = at.xyz + M * p * at.w; return V(F.vp * vec4f(q, 1.), q, M * n, pos, u32(nrm.w * 127. + .5), look, own, air.w); }
+  let c = vec3f(0., .5, 0.); let tumble = rx(air.x); p = tumble * (p - c) + c; n = tumble * n; p *= vec3f(1. - air.z * .5, 1. + air.z, 1. - air.z * .5);
+  let M = ry(turn.x); let q = at.xyz + M * p * at.w; return V(F.vp * vec4f(q, 1.), q, M * n, pos, u32(nrm.w * 127. + .5), look, own, air.w, air.y); }
 `;
 const hex = (c: string) => {
   const n = parseInt(c.slice(1), 16);
@@ -118,23 +122,38 @@ const hex = (c: string) => {
 const dyes = (name: string, colours: readonly string[]) => `fn ${name}(h: f32) -> vec3f { ${colours.slice(0, -1).map((c, i) => `if (h < ${((i + 1) / colours.length).toFixed(3)}) { return ${hex(c)}; }`).join(" ")} return ${hex(colours.at(-1)!)}; }`;
 const DRESSED = `${FOLK}${NOISE}${SKY}${SHADOW}${LIGHT}${PAINT}
 ${dyes("legs", ["#2f3b55", "#4a4038", "#23242c", "#5a5a60", "#3b4a3f"])}
-${dyes("locks", ["#2a211d", "#382720", "#50342a", "#26242e", "#6b442c"])}
+${dyes("locks", ["#2b1f1c", "#3a2620", "#5b3626", "#25222e", "#7d4a2a", "#a8693a", "#4a2430"])}
+${dyes("tan", ["#ffdcc0", "#f8c9a4", "#efb68c", "#ffd2b8", "#eab58c"])}
 ${dyes("silk", ["#e8452f", "#f2b134", "#2f8fc4", "#48b07a", "#c0417f", "#f3ead7"])}
-/* Coats of fur by lot, in one, two or three colours. */
-fn fur(dog: bool, h: f32, p: vec3f) -> vec3f { let patchy = step(.18, sin(p.z * 19. + h * 40.) * sin(p.x * 21. + p.y * 15. + h * 17.)); let stripe = ss(.1, .5, sin(p.z * 62. + p.y * 18.)); let pale = vec3f(.72, .66, .56);
-  if (!dog) { if (h < .4) { return mix(vec3f(.72, .32, .07), vec3f(.38, .13, .02), stripe); } if (h < .6) { return vec3f(.035, .033, .04); } return mix(pale, mix(vec3f(.6, .25, .06), vec3f(.05, .04, .04), step(0., p.z)), patchy); }
-  if (h < .4) { return vec3f(.62, .38, .14); } if (h < .7) { return mix(pale, vec3f(.26, .12, .05), patchy); } return mix(pale, vec3f(.10, .10, .11), step(.33, p.y)); }
-@fragment fn fs(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f { let N = normalize(v.nrm) * select(-1., 1., front); let V_ = normalize(F.eye - v.pos); let A = P.a[v.mat]; let B = P.b[v.mat]; let ty = u32(B.y + .5); var alb = A.rgb; var emi = vec3f(0.);
-  switch u32(B.w + .5) {
-    case ${DYE.dark}u: { alb = A.rgb * (.80 + .4 * v.look.x); } case ${DYE.trousers}u: { alb = legs(v.look.y); } case ${DYE.hair}u: { alb = locks(v.look.y); }
-    case ${DYE.blonde}u: { alb = select(select(vec3f(.95, .62, .20), vec3f(1., .28, .55), v.look.y < .66), vec3f(.32, .75, .95), v.look.y < .33); } case ${DYE.cat}u: { alb = fur(false, v.look.y, v.rest); } case ${DYE.dog}u: { alb = fur(true, v.look.y, v.rest); }
-    case ${DYE.silk}u: { alb = silk(v.look.x); emi = alb * v.own.rgb * v.look.z * .10; } case ${DYE.couple}u: { alb = select(vec3f(.40, .62, .95), vec3f(1., .42, .55), v.look.x < .5); } default: {}
-  }
-  if (ty == 9u) { emi += select(A.rgb * B.z, v.own.rgb * v.own.rgb * 1.1 + v.own.rgb * (.45 + 1.6 * v.own.a), B.w > ${DYE.own - 0.5} && B.w < ${DYE.own + 0.5}); }
+${FACE}
+/* Coats of fur by lot. Most are pale about the mouth and below. */
+fn fur(dog: bool, h: f32, p: vec3f) -> vec3f { let patchy = ss(.08, .22, sin(p.z * 17. + h * 40.) * sin(p.x * 19. + p.y * 13. + h * 17.)); let q = (p - vec3f(0., ${SNOUT.y}, ${SNOUT.z})) / ${SNOUT.r}; let cream = vec3f(.94, .86, .74);
+  let muzzle = ss(.12, -.12, length(vec2f(max(0., abs(atan2(q.x, q.z)) - .22), q.y + .52) * vec2f(1.2, 1.)) - .36) * step(.15, q.z) * step(-1.1, q.y); let under = max(muzzle, ss(.115, .075, p.y) * step(q.y, -1.05));
+  if (dog) { if (h < .5) { return mix(vec3f(.90, .50, .17), cream, under); } if (h < .75) { return mix(cream, vec3f(.55, .28, .12), patchy * (1. - under)); } return mix(vec3f(.10, .085, .085), vec3f(.92, .58, .26), max(under, ss(.10, .06, length(vec2f(abs(q.x) - .34, q.y - .28)) - .02) * step(.2, q.z))); }
+  let bars = ss(.15, .55, sin(p.z * 52. + 1.) * step(q.y, -.7) + ss(.45, .75, q.y) * sin(q.x * 13. + 1.57) * step(.0, q.z));
+  if (h < .35) { return mix(mix(vec3f(.98, .56, .18), vec3f(.80, .34, .06), bars), cream, under); } if (h < .5) { return mix(vec3f(.075, .07, .085), cream, under); } if (h < .72) { return mix(mix(vec3f(.60, .60, .64), vec3f(.30, .30, .36), bars), cream, under); }
+  return mix(cream, mix(vec3f(.96, .50, .14), vec3f(.10, .085, .10), step(0., q.x + q.y * .4)), patchy * (1. - under) * step(-9., q.y)); }
+@fragment fn fs(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f { let N = normalize(v.nrm) * select(-1., 1., front); let V_ = normalize(F.eye - v.pos); let A = P.a[v.mat]; let B = P.b[v.mat]; let ty = u32(B.y + .5); let dye = u32(B.w + .5); var alb = A.rgb; var emi = vec3f(0.); var rough = A.a; var gleam = vec3f(0.); var flesh = 0.;
   if (v.pos.y < 0.) { discard; }
-  /* Those who follow stand in a light of their own. */
-  let fr = pow(1. - saturate(dot(N, V_)), 2.5); emi += v.own.rgb * v.look.z * (.03 + .55 * fr + alb * (.24 + .30 * saturate(N.y)));
-  var col = shade(v.pos, N, V_, alb, A.a, B.x, .92, N, shadow(v.pos, N, v.at.xy, .0012), select(.25, 1.2, ty == 12u && B.w > ${DYE.silk - 0.5} && B.w < ${DYE.silk + 0.5}), glowAt(v.pos + N * .25)); col = mix(col, vec3f(dot(col, vec3f(.3, .5, .2))), v.dull * .4) * (1. - .42 * v.dull) + emi;
+  switch dye {
+    case ${DYE.dark}u: { alb = A.rgb * (.84 + .32 * v.look.x); } case ${DYE.trousers}u: { alb = legs(v.look.y); } case ${DYE.hair}u: { alb = locks(v.look.y); }
+    case ${DYE.blonde}u: { alb = select(select(vec3f(.95, .62, .20), vec3f(1., .28, .55), v.look.y < .66), vec3f(.32, .75, .95), v.look.y < .33); } case ${DYE.cat}u: { alb = fur(false, v.look.y, v.rest); } case ${DYE.dog}u: { alb = fur(true, v.look.y, v.rest); }
+    case ${DYE.silk}u: { alb = silk(v.look.x); emi = alb * v.own.rgb * v.look.z * .10; } case ${DYE.couple}u: { alb = select(vec3f(.40, .62, .95), vec3f(1., .42, .55), v.look.x < .5); }
+    case ${DYE.skin}u: { alb = tan(h11(v.look.x * 53.)); flesh = 1.; }
+    case ${DYE.face}u, ${DYE.royal}u: { let royal = dye == ${DYE.royal}u; let p = select((v.rest - vec3f(0., ${SKULL.y}, 0.)) / ${SKULL.r}, (v.rest - vec3f(0., ${ROYAL.y}, 0.)) / ${ROYAL.r}, royal); let f = face(p, select(tan(h11(v.look.x * 53.)), A.rgb, royal), v.look.x + v.look.y * .37, i32(v.mood + .5), royal, false); alb = f.c; gleam = f.light; rough = mix(rough, .12, f.gloss); flesh = 1. - f.gloss; }
+    case ${DYE.snout}u: { let f = face((v.rest - vec3f(0., ${SNOUT.y}, ${SNOUT.z})) / ${SNOUT.r}, fur(u32(v.look.w + .5) == ${WHO.indexOf("dog")}u, v.look.y, v.rest), v.look.x, i32(v.mood + .5), false, true); alb = f.c; gleam = f.light; rough = mix(rough, .12, f.gloss); }
+    default: {}
+  }
+  if (ty == 9u) { emi += select(A.rgb * B.z, v.own.rgb * v.own.rgb * 1.1 + v.own.rgb * (.45 + 1.6 * v.own.a), dye == ${DYE.own}u); }
+  var lamp = glowAt(v.pos + N * .25); let up = saturate(N.y * .5 + .5); let fr = pow(1. - saturate(dot(N, V_)), 2.5);
+  /* Right under a lamp pale clothes would lose their folds. */
+  lamp /= 1. + most(lamp) * .45;
+  /* Those who dance stand in a light of their own. */
+  let own = mix(v.own.rgb, vec3f(dot(v.own.rgb, vec3f(.33))), .30); emi += v.look.z * (v.own.rgb * (.03 + .55 * fr) + own * alb * (.32 + .24 * saturate(N.y)));
+  /* Light goes a little way into skin and comes out again warmer; hair wears a ring of it. */
+  emi += flesh * alb * (F.keyCol * vec3f(.085, .058, .048) + lamp * .14 + F.ambUp * .30) * (.7 + .3 * up);
+  if (dye == ${DYE.hair}u || dye == ${DYE.blonde}u || dye == ${DYE.lacquer}u) { let a = atan2(v.rest.x, v.rest.z); let y = N.y + .05 * sin(a * 11.) + .03 * sin(a * 23. + 1.); emi += (alb * 1.6 + .035) * (F.keyCol * .16 + lamp * .22) * exp(-sq((y - .56) * 8.5)); rough = min(rough, .55); }
+  var col = shade(v.pos, N, V_, alb, rough, B.x, .92, N, shadow(v.pos, N, v.at.xy, .0012), select(.25, 1.2, ty == 12u && dye == ${DYE.silk}u), lamp); col = mix(col, vec3f(dot(col, vec3f(.3, .5, .2))), v.dull * .4) * (1. - .42 * v.dull) + emi + gleam * (1. - .4 * v.dull);
   return vec4f(enc(max(col, vec3f(0.))), 1.); }`;
 
 /** Light in the haze over a night market: whatever shines below is seen in the air above it. */

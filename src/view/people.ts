@@ -6,7 +6,10 @@ import { KINDS } from "../content.ts";
 import type { Kind, MoveId } from "../content.ts";
 import { FOLK_FLOATS, LAMPS, MARK_FLOATS, MAX_FOLK, MAX_MARKS } from "../gfx/engine.ts";
 import type { Bin } from "../gfx/engine.ts";
-import { CAST, WHO } from "../gfx/models/people.ts";
+import { MOODS } from "../gfx/face.ts";
+import type { Mood } from "../gfx/face.ts";
+import { carry, HINGE, PALM } from "../gfx/models/chibi.ts";
+import { CAST, LOOKS, PEOPLE, WHO } from "../gfx/models/people.ts";
 import type { Item, Who } from "../gfx/models/people.ts";
 import { square } from "../rules.ts";
 import type { Act, State } from "../rules.ts";
@@ -14,10 +17,10 @@ import type { Sparks } from "@leeabc/engine";
 import { rgb } from "@leeabc/engine/math";
 import type { P3 } from "@leeabc/engine/math";
 
-const TALL = 1.15, TAU = Math.PI * 2;
+const TALL = 0.98, TAU = Math.PI * 2;
 /** Whoever is thrown up falls faster than the world would have it, so that it hits harder. */
 const FALL = 24;
-const SIZE: Partial<Record<Who, number>> = { kid: 0.76, star: 1.04, guard: 1.08, boss: 1.3, elder: 0.95, prince: 1.42, cat: 1.15, dog: 1.15 };
+const SIZE: Partial<Record<Who, number>> = { kid: 0.8, star: 1.04, guard: 1.08, boss: 1.36, elder: 0.96, prince: 1.66, cat: 1.2, dog: 1.3 };
 const between = (a: number, b: number) => a + Math.random() * (b - a);
 const any = <T>(of: readonly T[]) => of[Math.floor(Math.random() * of.length)]!;
 const soft = (a: number, b: number, x: number) => {
@@ -227,6 +230,10 @@ const DANCES: Record<Dance, (o: Pose, t: number, x: number) => void> = {
     o.lean = 0.2;
   },
 };
+/** What is on somebody's face while nothing happens to them, and what the dancers and the Prince show in turn. */
+const FACES: Partial<Record<Who, Mood>> = { stiff: "shy", elder: "content", rebel: "sly", boss: "sly", guard: "cross", vendor: "glad", guest: "content" };
+const JOY: readonly Mood[] = ["glad", "sing", "glad", "wink", "sing", "glad", "content", "glad"];
+const ROYAL_FACES: Partial<Record<Dance, Mood>> = { slam: "fierce", tuck: "fierce", summon: "sing", ride: "glad", beat: "sing", sad: "sad", cheer: "glad" };
 /** What a whole square dances together, eight beats each. */
 const ROUTINES: readonly Dance[] = ["stomp", "dragon", "twin", "rockets", "hops", "lantern", "bass", "crackers", "lion"];
 /** What a whole square shines like together: a hue and a brightness for every place in it, both 0..1. `r` and `a` are how far from the middle and in which direction, `t` counts beats. */
@@ -240,10 +247,18 @@ const PICTURES: readonly ((r: number, a: number, x: number, z: number, t: number
 ];
 const vivid = (h: number, v: number): P3 => [0, 1, 2].map((i) => (0.03 + (0.5 + 0.5 * Math.cos(h * TAU - i * 2.094)) ** 1.7) * v * 1.7) as P3;
 
+/** Where the arms of those are who hold something before them, unless they raise them. */
+const HOLDS = CAST.map((name) => (PEOPLE[name]!.reach ? carry(PEOPLE[name]!.reach) : null));
+/** Everybody in the crowd looks up a little: that is where the Prince is, and whoever looks at them. Nobody hides their face when they lean forward, either. */
+const CHIN = -0.17;
+/** How far an arm and the stick in its hand reach. */
+const ARM = Math.hypot(PALM[0] - HINGE.shoulder[0], HINGE.shoulder[1] - PALM[1]) + 0.3;
 /** Places a glowstick has been in, for the bow of light behind it: two hands, so many places each. */
 const TRAIL = 4;
 export interface Body {
   who: Who;
+  /** Which of the people of their kind they are, as a number in CAST. */
+  as: number;
   kind: Kind | null;
   /** Where they belong, where they are, and the seat they came from or go to. */
   hx: number; hz: number; x: number; z: number; y: number;
@@ -280,6 +295,8 @@ export class People {
   readonly marks = new Float32Array(MAX_MARKS * MARK_FLOATS);
   markCount = 0;
   list: Body[] = [];
+  /** Whose turn it is among the people of a kind, so that all of them are seen. */
+  private turns = Object.fromEntries(WHO.map((who) => [who, Math.floor(Math.random() * LOOKS[who].length)])) as Record<Who, number>;
   /** You; and once in a while there are two of you. */
   readonly prince = this.born("prince", 0, 0);
   double: Body | null = null;
@@ -322,7 +339,8 @@ export class People {
       const [hx, hz] = turned ? [q.z[i]!, -q.x[i]!] : [q.x[i]!, q.z[i]!], who: Who = p.boss ? "boss" : p.kind, far = Math.hypot(hx, hz) || 1, out = enter && !p.boss ? (this.round[0] + 6 + Math.random() * 4) / far : 1, x = hx * out, z = hz * out + (enter && !p.boss ? 2 : 0);
       const b = this.born(who, x, z);
       Object.assign(b, { kind: p.kind, hx, hz, act: p.act, walk: enter && !p.boss ? 1 : 0, delay: enter ? between(0, 0.5) : 0 });
-      if (p.kind === "pair" && p.mate >= 0) b.coat = p.mate > i ? 0.2 : 0.8;
+      // Those who came together wear the same, she in pink and he in blue.
+      if (p.kind === "pair" && p.mate >= 0) (b.coat = p.mate > i ? 0.2 : 0.8), (b.as = CAST.indexOf(LOOKS.pair[(Math.min(i, p.mate) * 2 + (p.mate > i ? 0 : 1)) % LOOKS.pair.length]!));
       if (p.act === 1) (b.dance = "stomp"), (b.light = 1), (b.hue = hueOf(1 + ((i * 7) % 16)));
       if (p.act === 2) (b.dance = "march"), (b.hue = RIVAL), (b.light = 1);
       return b;
@@ -344,9 +362,17 @@ export class People {
   invite(extras: readonly Extra[]) {
     this.extras = extras.map((e) => ({ ...this.born(e.who, e.x, e.z), yaw: e.face, face: e.face, roam: e.roam ?? 0, tx: e.x, tz: e.z, idle: between(1, 6) }));
   }
+  /** The models of everybody who is here. */
+  get faces(): string[] {
+    return [...this.list, ...this.extras, this.prince].map((b) => CAST[b.as]!);
+  }
+  private guise(who: Who) {
+    const looks = LOOKS[who];
+    return CAST.indexOf(looks[this.turns[who]++ % looks.length]!);
+  }
   private born(who: Who, x: number, z: number): Body {
     return {
-      who, kind: null, hx: x, hz: z, x, z, y: 0, act: 0, dance: who === "prince" ? "float" : "idle", mood: null, since: 99, light: 0, hue: [1, 1, 1], glow: [1, 1, 1], yaw: between(-0.6, 0.6), face: between(-0.5, 0.5), pose: { ...REST }, walk: 0, delay: 0,
+      who, as: this.guise(who), kind: null, hx: x, hz: z, x, z, y: 0, act: 0, dance: who === "prince" ? "float" : "idle", mood: null, since: 99, light: 0, hue: [1, 1, 1], glow: [1, 1, 1], yaw: between(-0.6, 0.6), face: between(-0.5, 0.5), pose: { ...REST }, walk: 0, delay: 0,
       phase: between(0, 6), stride: 0, size: TALL * (SIZE[who] ?? 1) * between(0.95, 1.05), coat: Math.random(), hair: Math.random(), off: between(-0.05, 0.05), look: 0, nod: 0, glance: between(0, 3), need: 0, have: 0, lit: 9,
       rise: 0, flip: 0, whirl: 0, give: 0, spring: 0, dull: 0, trail: new Float32Array(TRAIL * 6),
     };
@@ -360,7 +386,7 @@ export class People {
       const b = this.list[i];
       if (!b) continue;
       Object.assign(b, { act: 1, dance, since: 0, hue, mood: null });
-      if (b.who === "boss") b.who = "plain";
+      if (b.who === "boss") Object.assign(b, { who: "plain", as: this.guise("plain") });
     }
   }
   defect(seats: readonly number[]) {
@@ -492,8 +518,22 @@ export class People {
     e.stride = 1;
     e.phase += pace * dt * 7;
   }
+  /** Nobody lets go of what they hold before they throw their arms up. */
+  private keep(b: Body, o: Pose) {
+    const hold = HOLDS[b.as];
+    if (!hold) return;
+    const l = soft(hold.up, hold.up + 0.8, o.lu), r = soft(hold.up, hold.up + 0.8, o.ru);
+    o.lu = Math.max(o.lu, hold.up);
+    o.ru = Math.max(o.ru, hold.up);
+    o.lo = hold.out + (o.lo - hold.out) * l;
+    o.ro = hold.out + (o.ro - hold.out) * r;
+  }
   private ease(b: Body, o: Pose, dt: number, pace: number) {
     const p = b.pose, k = Math.min(1, dt * pace);
+    // With a head like that a hand can only be raised beside it.
+    o.lo = Math.max(o.lo, 0.72 * soft(1.2, 2.3, o.lu));
+    o.ro = Math.max(o.ro, 0.72 * soft(1.2, 2.3, o.ru));
+    this.keep(b, o);
     for (const f of ["lu", "lo", "ru", "ro", "lean", "tilt", "crouch"] as const) p[f] += (o[f] - p[f]) * k;
     p.hop = o.hop;
   }
@@ -585,6 +625,8 @@ export class People {
       if (near < 5) b.look = Math.max(-1.1, Math.min(1.1, Math.atan2(Math.sin(way - b.yaw), Math.cos(way - b.yaw))));
     }
     if (b.who === "vendor") (o.ru = 1.5 + 0.8 * Math.sin(t * Math.PI)), (o.ro = 0.3);
+    // Once the square is wild nobody at the stalls can keep still either.
+    if (!b.kind && this.party > 0.3) (o.hop = 0.13 * bounce(t)), (o.tilt = 0.14 * Math.sin(t * Math.PI));
   }
   /** The light somebody carries: their own while there are few, one lamp in a great picture once there are many. */
   private paint(b: Body, one: number, bar: number) {
@@ -595,24 +637,37 @@ export class People {
     const [h, v] = PICTURES[bar % PICTURES.length]!(Math.hypot(b.hx / this.round[0], b.hz / this.round[1]), Math.atan2(b.hz, b.hx), b.hx, b.hz, this.beat), c = vivid(h, v);
     for (const i of [0, 1, 2] as const) glow[i] += (c[i] - glow[i]) * one;
   }
-  private write(b: Body) {
-    const { pose: p, glow: h } = b, main = this.bins[CAST.indexOf(b.who)]!;
+  /** What is to be read in their faces. */
+  private mood(b: Body): Mood {
+    if (b.who === "prince") return ROYAL_FACES[b.dance] ?? (this.energy > 0.35 ? JOY[Math.floor(this.beat / 8) % JOY.length]! : Math.floor(this.beat / 4) % 6 === 5 ? "wink" : "calm");
+    if (b.rise) return "wow";
+    if (b.mood) return b.mood.dance === "sad" ? "sad" : b.mood.dance === "sulk" ? "cross" : "glad";
+    // Whoever follows the other one is no longer quite there.
+    if (b.act === 2) return b.who === "boss" ? "sly" : "dizzy";
+    if (b.act === 1) return b.since < 0.9 ? "dazzled" : JOY[(Math.floor(this.beat / 8 + b.phase) + Math.floor(b.coat * 8)) % JOY.length]!;
+    if (b.kind === "rebel" && b.have > 2) return "cross";
+    if (!this.dark && b.have && b.need - b.have === 1) return "dazzled";
+    if (!b.kind && this.party > 0.3) return JOY[(Math.floor(this.beat / 8) + Math.floor(b.coat * 8)) % JOY.length]!;
+    return b.dull > 0.4 && b.hair < 0.5 ? "shy" : FACES[b.who] ?? "calm";
+  }
+  private write(b: Body, mood = this.mood(b)) {
+    const { pose: p, glow: h } = b, main = this.bins[b.as]!;
     if (main.n >= MAX_FOLK) return;
     const d = main.data, o = main.n++ * FOLK_FLOATS;
     d[o] = b.x; d[o + 1] = b.y + (b.who === "boss" ? 0.35 : 0); d[o + 2] = b.z; d[o + 3] = b.size;
     d[o + 4] = b.yaw; d[o + 5] = p.lean; d[o + 6] = p.tilt; d[o + 7] = p.crouch;
     d[o + 8] = p.lu; d[o + 9] = p.lo; d[o + 10] = p.ru; d[o + 11] = p.ro;
-    d[o + 12] = b.stride; d[o + 13] = b.phase; d[o + 14] = b.nod; d[o + 15] = b.look;
+    d[o + 12] = b.stride; d[o + 13] = b.phase; d[o + 14] = b.nod + (b.kind ? CHIN : 0) - 0.6 * Math.max(0, p.lean); d[o + 15] = b.look;
     d[o + 16] = b.coat; d[o + 17] = b.hair; d[o + 18] = b.light; d[o + 19] = WHO.indexOf(b.who);
     const flash = Math.max(0, 1 - b.since * 2.2);
     d[o + 20] = h[0]; d[o + 21] = h[1]; d[o + 22] = h[2]; d[o + 23] = b.act ? flash : 0;
-    d[o + 24] = b.flip; d[o + 25] = 0; d[o + 26] = b.give; d[o + 27] = b.dull;
+    d[o + 24] = b.flip; d[o + 25] = MOODS[mood]; d[o + 26] = b.give; d[o + 27] = b.dull;
     if (b.act === 1 && b.light > 0.1) {
       this.hand("stick", d, o);
       this.hand("stickR", d, o);
       this.wave(b);
     }
-    if (this.rain && b.act !== 1 && b.kind !== "rebel" && b.who !== "boss" && b.who !== "prince" && b.who !== "cat" && b.who !== "dog" && b.hair > 0.25) this.hand("umbrella", d, o);
+    if (this.rain && b.act !== 1 && b.kind && b.kind !== "rebel" && b.who !== "boss" && b.hair > 0.25) this.hand("umbrella", d, o);
   }
   /** Whatever is held is posed like the one who holds it. */
   private hand(item: Item, d: Float32Array, o: number) {
@@ -623,7 +678,7 @@ export class People {
   private wave(b: Body) {
     const { trail, pose: p, glow, size } = b, s = Math.sin(b.yaw) * size, c = Math.cos(b.yaw) * size, step = this.tick & 1;
     for (const side of [0, 1]) {
-      const at = side * TRAIL * 3, up = side ? p.ru : p.lu, out = side ? -p.ro : p.lo, down = -0.72 * Math.cos(up), z = 0.72 * Math.sin(up), x = (side ? -0.2 : 0.2) - down * Math.sin(out), y = 0.57 + down * Math.cos(out);
+      const at = side * TRAIL * 3, up = side ? p.ru : p.lu, out = side ? p.ro : p.lo, long = ARM * Math.cos(out), z = long * Math.sin(up), x = (side ? -1 : 1) * (HINGE.shoulder[0] + ARM * Math.sin(out + 0.36)), y = HINGE.shoulder[1] - long * Math.cos(up);
       if (step) trail.copyWithin(at + 3, at, at + TRAIL * 3 - 3);
       trail[at] = b.x + c * x + s * z;
       trail[at + 1] = b.y + y * (1 - 0.3 * p.crouch) * size;
@@ -631,7 +686,7 @@ export class People {
       for (let i = 0; i < this.bows; i++) {
         const k = 1 - i / TRAIL, o = at + i * 3;
         // Somebody who has only just begun has not been anywhere yet.
-        if (Math.abs(trail[o]! - b.x) + Math.abs(trail[o + 2]! - b.z) < 3) this.sparks.hold("wisp", [trail[o]!, trail[o + 1]!, trail[o + 2]!], 0.21 * k, 0.21 * k, glow, 0.75 * k * k * b.light, 0.5);
+        if (Math.abs(trail[o]! - b.x) + Math.abs(trail[o + 2]! - b.z) < 3) this.sparks.hold("wisp", [trail[o]!, trail[o + 1]!, trail[o + 2]!], 0.17 * k, 0.17 * k, glow, 0.62 * k * k * b.light, 0.5);
       }
     }
   }
@@ -680,12 +735,13 @@ export class People {
     if (b) this.mark(b.x, b.z, size, look, c, a);
   }
   /** One or two of them alone, for a portrait. Whoever has something in the right hand shows it. */
-  sit(who: Who, dance: Dance | null = null, x = 0, y = 0, yaw = 0.32) {
-    const b = this.born(who, x, 0);
-    Object.assign(b, { yaw, size: who === "boss" ? 1.2 : 1, coat: 0.3, hair: 0.2, look: -0.2, nod: -0.06, y: who === "boss" ? -0.35 : y });
+  sit(who: Who, dance: Dance | null = null, x = 0, y = 0, yaw = 0.32, look = 0) {
+    const b = this.born(who, x, 0), o: Pose = { ...REST };
+    Object.assign(b, { as: CAST.indexOf(LOOKS[who][look]!), yaw, size: who === "boss" ? 1.2 : 1, coat: 0.3, hair: 0.2, look: -0.2, nod: -0.06, y: who === "boss" ? -0.35 : y });
     Object.assign(b.pose, { lo: 0.16, ro: 0.16, ru: who === "star" ? 1.7 : who === "guard" || who === "easy" ? 1.2 : who === "boss" ? 1.9 : 0.1, lu: 0.1 });
-    if (dance) DANCES[dance](b.pose, 0.3, 0);
-    this.write(b);
+    this.keep(b, b.pose);
+    if (dance) (DANCES[dance](o, 0.3, 0), this.ease(b, o, 1, 1), (b.dance = dance));
+    this.write(b, dance ? undefined : who === "rebel" || who === "boss" || who === "stiff" ? FACES[who] : who === "star" ? "wink" : "glad");
   }
   clear() {
     for (const b of this.bins) b.n = 0;

@@ -66,9 +66,23 @@ export class Hud {
   hold(i: number | null) {
     [...this.cards.children].forEach((e, j) => e.classList.toggle("held", i === j));
   }
-  /** Fills in portraits as soon as they are painted. */
+  /** Fills in portraits as soon as they are painted. Where there are many of a kind, one after another comes to the window. */
   pictures(from: ParentNode) {
-    for (const c of from.querySelectorAll<HTMLCanvasElement>("canvas[data-who]")) void this.stage.portrait(c.dataset.who as Who | MoveId).then((p) => (c.getContext("2d")!.drawImage(p, 0, 0), c.classList.add("ready")));
+    for (const c of from.querySelectorAll<HTMLCanvasElement>("canvas[data-who]")) void this.sitters(c, c.dataset.who as Who | MoveId);
+  }
+  private async sitters(c: HTMLCanvasElement, of: Who | MoveId) {
+    const g = c.getContext("2d")!;
+    for (let look = 0; ; look++) {
+      const p = await this.stage.portrait(of, look);
+      g.drawImage(p, 0, 0);
+      c.classList.add("ready");
+      if (!("many" in c.dataset)) return;
+      if (look) c.animate([{ transform: "scale(0.9)" }, { transform: "scale(1.06)" }, { transform: "none" }], 260);
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, 1600 + Math.random() * 1400);
+      await promise;
+      if (!c.isConnected) return;
+    }
   }
 
   // ---- heat ----
