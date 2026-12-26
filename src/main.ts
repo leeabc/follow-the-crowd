@@ -1,10 +1,10 @@
 import { grid, pauseAudio, playMood, prepareAudio, setCrowd, setVolumes, sfx, unlockAudio } from "./audio.ts";
-import { ASK_EVERY, ASK_FROM, CUPS, FLOPS, GLORY, gloryOf, KIND_IDS, KINDS, LAST_NIGHT, LAWS, MAX_RANK, MOVE_IDS, MOVES, RANK_STEP, RUNGS, SECRETS } from "./content.ts";
+import { ASK_EVERY, ASK_FROM, CUPS, FLOPS, GLORY, gloryOf, KIND_IDS, KINDS, LAST_NIGHT, LAWS, MAX_RANK, MOVE_IDS, MOVES, RUNGS, SECRETS } from "./content.ts";
 import type { Kind, SecretId } from "./content.ts";
 import { Director } from "./director.ts";
 import { open as openGpu } from "@leeabc/engine";
 import { GLSL } from "./gfx/glsl.ts";
-import { almost, cells, glimpse, goalOf, newGame, square, step } from "./rules.ts";
+import { almost, cells, feverAt, glimpse, newGame, parOf, square, step, turnout } from "./rules.ts";
 import type { Action, Event, Stake, State } from "./rules.ts";
 import { firstTime, persist, save, today } from "./save.ts";
 import { $, fmt, Hud } from "./view/hud.ts";
@@ -127,7 +127,7 @@ function ready() {
   if (!s) return;
   held = Math.min(held, s.hand.length - 1);
   applySettings();
-  hud.sync(s, goalOf(s), held);
+  hud.sync(s, held);
   enter("play");
   if (!save.tips.includes("play")) {
     // Somebody a good act may begin with. The camera is still settling when the crowd has just come.
@@ -135,6 +135,7 @@ function ready() {
     setTimeout(() => phase === "play" && over === null && !run?.played && point(good), 700);
     hud.say("點一個人，跳過去！");
   } else if (s.night === 1 && s.played === 1 && firstTime("chain")) hud.say("格子快滿的人在抖腳。從他們旁邊下手，連鎖更長。");
+  else if (s.passed) hud.say("過關了！拚全場一起跳，或收工，把招留到明晚");
   else hud.say(null);
 }
 /** Where an act or a push would set off the most, as far as anybody can see. */
@@ -160,15 +161,15 @@ function aim(seat: number | null, tapped = false) {
     return hud.note(null);
   }
   point(null);
-  const p = s.crowd[seat]!, k = about(p.kind, p.boss), at = people.list[seat]!, seen = glimpse(s, push ? { t: "push", seat } : { t: "play", hand: held, seat }), { need, have } = cells(s, seat), shut = p.kind === "rebel" && have > 2;
+  const p = s.crowd[seat]!, k = about(p.kind, p.boss), at = people.list[seat]!, seen = glimpse(s, push ? { t: "push", seat } : { t: "play", hand: held, seat }), { need, have } = cells(s, seat), shut = p.kind === "rebel" && have > 2 && !people.boil;
   people.hint = { seat, beats: seen?.beats ?? [], warmed: seen?.warmed ?? [], ok: !!seen };
   people.post.x = at.hx;
   people.post.z = at.hz;
-  const now = seen?.beats[0]?.length ?? 0, more = seen && (seen.beats.length > 1 || seen.chain > 1 || seen.ends);
+  const from = s.flow?.chain ?? s.chain, boils = !!seen && from < feverAt(s) && seen.chain >= feverAt(s), now = seen?.beats[0]?.length ?? 0, more = seen && (seen.beats.length > 1 || seen.chain > from + 1 || seen.ends);
   if (seen) sfx.hover(Math.min(1, seen.beats.slice(1).reduce((n, who) => n + who.length, 0) / 14));
   const state = p.act === 1 ? `<i>在跳了</i>` : p.kind === "guard" ? "" : stage.people.dark ? "" : shut ? `<i class="bad">太多人跳，他不跟</i>` : `<i>還差 ${Math.max(1, need - have)} 個</i>`;
   hud.note(`<div class="who">${p.act === 1 || p.kind === "guard" ? "" : ring(need, stage.people.dark ? 0 : have, p.boss ? "#8a6bff" : KINDS[p.kind].c)}<p><b>${k.name}</b>${state}<span>${k.rule}</span></p></div>` +
-    (seen ? `<p class="now">${push ? "推他" : `${MOVES[s.hand[held]!].name}：先帶 ${now} 人`}${more ? `，連鎖 <b>${seen.chain}</b>${seen.ends ? "" : " 以上"}` : ""}</p>` : `<p class="down">不能從他開始</p>`) + (tapped && seen && !push ? `<p class="go">再點一次就跳</p>` : ""), seat);
+    (seen ? `<p class="now">${push ? "推他" : `${MOVES[s.hand[held]!].name}：先帶 ${now} 人`}${more ? `，連鎖 <b>+${seen.chain - from}</b>${seen.ends ? "" : " 以上"}` : ""}${boils ? "，<b>沸騰！</b>" : ""}</p>` : `<p class="down">不能從他開始</p>`) + (tapped && seen && !push ? `<p class="go">再點一次就跳</p>` : ""), seat);
 }
 function pick(i: number) {
   if (!run?.hand[i]) return;
@@ -184,7 +185,7 @@ function pick(i: number) {
 async function act(a: Action) {
   const s = run;
   if (!s || !(phase === "play" || phase === "push")) return;
-  const goal = goalOf(s), left = s.turns - 1, events = step(s, a);
+  const left = s.turns - (a.t === "rest" ? 0 : 1), events = step(s, a);
   if (!events.length) return void sfx.nope();
   if (a.t === "play") firstTime("play");
   over = null;
@@ -205,7 +206,7 @@ async function act(a: Action) {
     case "push": return stalled(s);
     case "ask": return ask(s);
     case "choose": return choose(s);
-    default: return finish(s, goal);
+    default: return finish(s);
   }
 }
 
@@ -217,10 +218,10 @@ function choose(s: State) {
   hud.flops(s.flops);
   enter("choose");
   playMood("choose", s.night);
-  const cold = s.heat < goalOf(s), left = FLOPS - s.flops, tier = gloryOf(s.heat, goalOf(s));
+  const left = FLOPS - s.flops, tier = gloryOf(s.heat, parOf(s));
   open("choose", `
-    <h2 class="${cold ? "bad" : ""}">${cold ? "冷場了" : tier > 1 ? GLORY[tier - 1]!.name : "散場了"}</h2>
-    <p class="sub">${cold ? `再冷場 ${left} 次，就沒有人要來了。` : ""}選一樣，帶進第 ${s.night + 1} 晚。</p>
+    <h2 class="${s.passed ? "" : "bad"}">${!s.passed ? "冷場了" : tier ? GLORY[tier - 1]!.name : "散場了"}</h2>
+    <p class="sub">${s.passed ? "" : `再冷場 ${left} 次，就沒有人要來了。`}選${s.picks > 1 ? ` ${s.picks} ` : "一"}樣，帶進第 ${s.night + 1} 晚。</p>
     <div class="choices">${s.offer.map((o, i) => (o.t === "law"
       ? `<button class="choice" data-do="take" data-i="${i}"><span class="seal" aria-hidden="true">${LAWS[o.id].name[0]}</span><small>風潮${s.laws[o.id] ? `　已有 ${s.laws[o.id]}` : ""}</small><b>${LAWS[o.id].name}</b><p>${LAWS[o.id].text}</p></button>`
       : `<button class="choice move" data-do="take" data-i="${i}"><span class="seal"><canvas width="240" height="240" data-who="${o.id}"></canvas>${diagram(o.id)}</span><small>新招式 ×2</small><b>${MOVES[o.id].name}</b><p>${MOVES[o.id].text}</p></button>`)).join("")}</div>`);
@@ -234,6 +235,8 @@ async function take(i: number) {
   sfx.take();
   close();
   remember();
+  // Whoever had a glorious night may take another one.
+  if (s.phase === "choose") return choose(s);
   void nightOf(s, true);
 }
 /** Begins the night the state is standing in, or takes it up where it was left. */
@@ -242,16 +245,15 @@ async function nightOf(s: State, fresh: boolean) {
   director.halt();
   stage.cups = null;
   playMood("night", s.night);
-  director.aimFor(goalOf(s));
   held = 0;
-  hud.sync(s, goalOf(s), null);
+  hud.sync(s, null);
   frame();
   await stage.tween(0.22, (k) => (stage.fade = 1 - k));
   void stage.tween(0.5, (k) => (stage.fade = k));
   if (fresh) await director.open(s);
   else {
     stage.show(s, false);
-    director.begin(s, goalOf(s));
+    director.begin(s);
   }
   if (run !== s) return;
   if (firstTime("how")) await card(`<h2>你是三太子</h2>${HOW}`, "開始跳");
@@ -283,7 +285,7 @@ async function card(html: string, go: string) {
 const HOW = `<ol class="how">
   <li><canvas width="240" height="240" data-who="stomp"></canvas><p><b>點一個人，跳過去</b>落地把身邊的人震起來，他們就開始跳。</p></li>
   <li><span class="rings">${ring(1, 1, KINDS.kid.c)}${ring(2, 1, KINDS.easy.c)}${ring(3, 1, KINDS.plain.c)}</span><p><b>腳下有幾格，就等幾個人</b>旁邊有人跳，格子就亮。全亮，他也跟著跳。</p></li>
-  <li><span class="formula"><b>人氣</b>×<b>連鎖</b></span><p><b>越多人跳、連得越長，熱度越高</b>用完招式以前，熱度夠了就過關。</p></li>
+  <li><span class="formula"><b>連鎖</b>→<b>沸騰</b></span><p><b>連鎖夠長，全場沸騰</b>每個人都少等 1 個。八成的人在跳，就過關。</p></li>
 </ol>`;
 
 // ---- asking the gods ----
@@ -305,7 +307,7 @@ function asking(s: State, last = "") {
     ${ladder}
     ${stake
       ? `<p class="sub">${rung ? `已經連續 ${rung} 次聖筊。` : ""}擲到陰筊，就會${stakeText(stake)[1]}。</p><div class="ends">${rung < RUNGS.length ? `<button class="btn go big" data-do="throw">擲筊</button>` : ""}${rung ? `<button class="btn big" data-do="keep">收下 ×${RUNGS[rung - 1]}</button>` : ""}</div>`
-      : `<p class="sub">聖筊就往上一格。收下以後，熱度永久加倍。<br>陰筊就輸掉押上的東西。先選要押什麼：</p>
+      : `<p class="sub">聖筊就往上一格。收下以後，熱度永久加倍，每晚能拿的更多。<br>陰筊就輸掉押上的東西。先選要押什麼：</p>
          <div class="stakes">${stakes.map((x, i) => `<button class="btn" data-do="stake" data-i="${i}"><b>${stakeText(x)[0]}</b><small>${stakeText(x)[1]}</small></button>`).join("")}</div><button class="btn plain" data-do="pass">這次不問</button>`}
     <p class="odds">${(["yes", "laugh", "no"] as const).map((c) => `<span class="${c}">${CUPS[c].name} ${CUPS[c].odds * 100}%${c === "laugh" ? "（重擲）" : ""}</span>`).join("")}</p></div>`);
 }
@@ -348,7 +350,7 @@ async function plead(a: Action) {
   choose(s);
 }
 
-function finish(s: State, goal: number) {
+function finish(s: State) {
   hud.say(null);
   const won = s.phase === "won";
   void (won ? director.triumph() : director.close()).then(() => {
@@ -362,7 +364,7 @@ function finish(s: State, goal: number) {
     playMood(won ? "title" : "end");
     open("end", `
       <h2>${won ? "整座城都在跳" : s.night > LAST_NIGHT ? `第 ${s.night} 晚，大家回家了` : `第 ${s.night} 晚，沒有人來了`}</h2>
-      ${opened || (won ? `<p class="sub">接下來沒有終點，要的熱度會越來越高。第 ${ASK_FROM} 晚起，每 ${ASK_EVERY} 晚可以擲筊。</p>` : `<p class="sub">最後一晚 ${fmt(s.heat)}／${fmt(goal)} 熱度</p>`)}
+      ${opened || (won ? `<p class="sub">接下來沒有終點。大家看膩了，一晚比一晚難帶。第 ${ASK_FROM} 晚起，每 ${ASK_EVERY} 晚可以擲筊。</p>` : `<p class="sub">最後一晚，差 ${turnout(s).line - turnout(s).mine} 個人</p>`)}
       <div class="tally"><div><b>${fmt(s.total)}</b><span>一共的熱度</span></div><div><b>${s.tally.chain}</b><span>最長的連鎖</span></div><div><b>${fmt(s.tally.swayed)}</b><span>帶動的人</span></div><div><b>${s.tally.full}</b><span>全場一起跳</span></div></div>
       ${found.length ? `<p class="sub">這局發現：${found.map((id) => SECRETS[id].name).join("、")}</p>` : ""}
       <div class="ends">${won ? `<button class="btn go big" data-do="onward">繼續下去</button>` : `<button class="btn go big" data-do="again">再來一次</button>`}<button class="btn big" data-do="title">回標題</button></div>`);
@@ -399,11 +401,11 @@ function resume() {
   if (s.phase === "play" || s.phase === "push") return void nightOf(s, false);
   stage.view = "play";
   stage.show(s, false);
-  hud.sync(s, goalOf(s), null);
-  director.begin(s, goalOf(s));
+  hud.sync(s, null);
+  director.begin(s);
   if (s.phase === "ask") return ask(s);
   if (s.phase === "choose") return (stage.people.list = []), (stage.people.post.seen = false), choose(s);
-  finish(s, goalOf(s));
+  finish(s);
 }
 
 // ---- title ----
@@ -441,7 +443,7 @@ function welcome() {
     <div><h1 class="logo">從眾</h1><p class="pitch">你是電音三太子。<br>跳進人群，帶全場一起跳。</p></div>
     <div><div class="menu">
       ${kept ? `<button class="btn go big" data-do="resume">繼續第 ${kept.night} 晚</button><button class="btn" data-do="start">重新開始</button>` : `<button class="btn go big" data-do="start">開始</button>`}
-      ${save.open ? `<div class="rank"><button class="btn round" data-do="easier" aria-label="降低難度">−</button><span>難度 <b>${save.rank}</b><small>${save.rank ? `每晚要的熱度多 ${Math.round((RANK_STEP ** save.rank - 1) * 100)}%` : "原本的樣子"}</small></span><button class="btn round" data-do="harder" aria-label="提高難度">＋</button></div>` : ""}
+      ${save.open ? `<div class="rank"><button class="btn round" data-do="easier" aria-label="降低難度">−</button><span>難度 <b>${save.rank}</b><small>${save.rank ? "人更難帶，也更慢沸騰" : "原本的樣子"}</small></span><button class="btn round" data-do="harder" aria-label="提高難度">＋</button></div>` : ""}
       <button class="btn" data-do="daily">今日挑戰${done ? `<small>最好：${done.won ? "撐過十二晚" : `第 ${done.night} 晚`}</small>` : ""}</button>
       <div class="two"><button class="btn" data-do="folk">${ICON.book}圖鑑</button><button class="btn" data-do="settings">${ICON.gear}設定</button></div>
     </div>
@@ -458,7 +460,6 @@ async function stir(px: number, py: number) {
   s.hand = [MOVE_IDS[Math.floor(Math.random() * MOVE_IDS.length)]!];
   s.turns = 9;
   s.pushes = 0;
-  director.aimFor(Infinity);
   director.note(s);
   const events = step(s, { t: "play", hand: 0, seat });
   await director.play(events.filter((e) => e.t === "move" || (e.t === "wave" && e.act === 1)), s);
@@ -470,6 +471,8 @@ async function stir(px: number, py: number) {
     people.leave(s.crowd.map((_, i) => i));
     s.crowd.forEach((p) => Object.assign(p, { act: 0, warm: 0 }));
     s.phase = "play";
+    s.chain = 0;
+    s.passed = stage.people.boil = false;
     stage.party = stage.glory = 0;
     setCrowd(0, 0);
   }
@@ -498,7 +501,7 @@ function settings() {
   open("sheet", `<div class="sheet"><button class="btn round x" data-do="back" aria-label="關閉">${ICON.close}</button><h2>設定</h2>
     <div>${(Object.keys(SWITCHES) as (keyof typeof SWITCHES)[]).map((id) => `<button class="toggle" data-do="switch" data-id="${id}" aria-pressed="${save[id]}">${SWITCHES[id]}</button>`).join("")}</div>
     ${HOW}
-    <ul class="more"><li>連鎖快斷時，可以推人一把，讓它接下去。</li><li>紫色的對手會搶人，招式打不動他。讓他身邊 4 個人跟你跳，他就投降。</li><li>熱度不夠就冷場，冷場三次就結束。</li></ul>
+    <ul class="more"><li>連鎖整晚累積，不會歸零。快斷時可以推人一把，讓它接下去。</li><li>人氣 × 連鎖 = 熱度。越熱，隔天能拿的越多。全場一起跳，熱度最高。</li><li>紫色的對手會搶人，招式打不動他。讓他身邊 4 個人跟你跳，他就投降。</li><li>跳的人不到八成就冷場，冷場三次就結束。</li></ul>
     ${run ? `<div class="foot"><button class="btn" data-do="title">存檔，回標題</button><button class="btn" data-do="again">放棄，重新開始</button></div>` : ""}</div>`);
 }
 
@@ -593,6 +596,7 @@ screen.addEventListener("click", (e) => {
 });
 $("#menu").addEventListener("click", () => playing() && (sfx.page(), settings()));
 $("#folk").addEventListener("click", () => playing() && (sfx.page(), folk()));
+$("#rest").addEventListener("click", () => phase === "play" && playing() && (sfx.click(), void act({ t: "rest" })));
 $("#let").addEventListener("click", () => phase === "push" && playing() && (sfx.click(), void act({ t: "let" })));
 
 /** Someone steered to with the arrow keys. */

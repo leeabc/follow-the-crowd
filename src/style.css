@@ -80,21 +80,31 @@ h1, h2, #night, #laws b, .card b, .choice b, .word b,   { font-family: FairSerif
 #flops { display: inline-flex; gap: 0.18rem; margin-right: 0.2rem; }
 #flops i { width: 1.25rem; height: 1.25rem; padding: 0.16rem; border-radius: 50%; border: 1px solid rgb(183 168 189 / 0.45); color: rgb(183 168 189 / 0.4); }
 #flops i.on { color: #fff; border-color: var(--bad); background: #3a5fb8; box-shadow: 0 0 0.6rem rgb(110 150 255 / 0.6); }
-.heat, .follow { display: flex; align-items: baseline; justify-content: space-between; gap: 0 0.6rem; margin-top: 0.4rem; white-space: nowrap; }
-#now { font: 800 1.75rem/1.1 FairDigits, FairSans, sans-serif; color: var(--g, #fff); text-shadow: 0 0 0.9rem color-mix(in srgb, var(--g, #ff8a4a) 60%, transparent); transition: color 0.3s; }
-#goal { margin-left: 0.15rem; }
-.heat small { color: var(--dim); }
+.turnout, .follow { display: flex; align-items: baseline; justify-content: space-between; gap: 0 0.6rem; margin-top: 0.4rem; white-space: nowrap; }
+#mine b { font: 800 1.75rem/1.1 FairDigits, FairSans, sans-serif; color: #fff; text-shadow: 0 0 0.9rem rgb(255 138 74 / 0.6); }
+#line { color: var(--dim); }
 .bar { position: relative; height: 0.62rem; margin-top: 0.35rem; border-radius: 0.4rem; background: rgb(0 0 0 / 0.46); box-shadow: inset 0 0 0 1px rgb(255 197 96 / 0.2); overflow: hidden; }
 /* Bars are stretched rather than resized: the compositor can do that alone. */
 .bar i { position: absolute; inset: 1px; border-radius: 0.3rem; transform: scaleX(0); transform-origin: 0 50%; }
-#got { --b: var(--g, #ff8a4a); background: linear-gradient(90deg, color-mix(in srgb, var(--b) 72%, #5a0f10), color-mix(in srgb, var(--b) 75%, white)); }
-#board.cheer .bar:has(#got) { animation: cheer 0.8s; }
-@keyframes cheer { 20% { box-shadow: 0 0 0 0.3rem color-mix(in srgb, var(--g) 45%, transparent), 0 0 1.8rem var(--g); transform: scale(1.04, 1.7); } }
-.follow { font-size: 0.84rem; margin-top: 0.5rem; }
-.follow b { color: var(--gold); }
-#share { height: 0.5rem; }
 #ours { background: linear-gradient(90deg, #ffb347, #ff5e8f); }
 #theirs { background: var(--rival); transform-origin: 100% 50%; }
+/* So many have to dance. */
+.bar s { position: absolute; top: 0; bottom: 0; left: var(--at, 80%); width: 0.2rem; margin-left: -0.1rem; background: #fff; box-shadow: 0 0 0.5rem #fff; }
+.follow { font-size: 0.84rem; margin-top: 0.5rem; }
+.follow b { font: 800 1.05rem/1 FairDigits, FairSans, sans-serif; color: var(--gold); }
+#worth { color: var(--dim); }
+#worth b { color: var(--g, var(--gold)); transition: color 0.3s; }
+#stars { display: inline-flex; gap: 0.16rem; margin-left: 0.4rem; }
+#stars u { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: rgb(255 241 220 / 0.2); }
+#stars u.on { background: var(--c); box-shadow: 0 0 0.4rem var(--c); }
+.bar:has(#boil) { height: 0.5rem; }
+#boil { background: linear-gradient(90deg, #7a1c10, #ff5a1e 60%, #ffd76a); }
+#board.won #line, #board.hot #fever { color: var(--gold); font-weight: 900; }
+#board.won .bar s { background: var(--gold); box-shadow: 0 0 0.7rem var(--gold); }
+#board.hot #boil { animation: simmer 0.7s ease-in-out infinite alternate; }
+@keyframes simmer { from { filter: brightness(1); } to { filter: brightness(1.7); } }
+#board.cheer { animation: cheer 0.8s; }
+@keyframes cheer { 25% { box-shadow: 0 0 0 0.25rem rgb(255 215 106 / 0.5), 0 0 2.4rem rgb(255 190 80 / 0.8); } }
 #trouble { margin-top: 0.55rem; font-size: 0.82rem; color: var(--dim); text-wrap: balance; }
 #trouble:empty { display: none; }
 #trouble b { color: #b9c8ff; margin: 0 0.35rem; }
@@ -126,6 +136,8 @@ h1, h2, #night, #laws b, .card b, .choice b, .word b,   { font-family: FairSerif
 .acts { display: flex; align-items: center; gap: 1.6rem; min-height: 1.8rem; text-shadow: 0 1px 0.3rem #000; }
 .acts small { font-size: 0.95rem; }
 .acts b { font: 800 1.25rem/1 FairDigits, FairSans, sans-serif; color: var(--gold); }
+#rest { display: none; min-height: 2.2rem; padding-block: 0; }
+.won-tonight[data-phase="play"] #rest { display: inline-flex; }
 #pushes { display: flex; align-items: center; gap: 0.35rem; }
 #pushes svg { width: 1.3rem; height: 1.3rem; color: var(--gold); }
 
@@ -336,11 +348,11 @@ canvas.ready { opacity: 1 !important; }
   .map { transform: rotate(-90deg); }
   #board { left: 0.5rem; right: 0.5rem; top: calc(0.5rem + var(--safe-t)); width: auto; padding: 0.5rem 0.75rem 0.6rem; }
   #night { font-size: 1.15rem; }
-  #now { font-size: 1.45rem; }
-  .heat { margin-top: 0.2rem; }
+  #mine b { font-size: 1.45rem; }
+  .turnout { margin-top: 0.2rem; }
   .follow { margin-top: 0.3rem; }
   .bar { height: 0.5rem; margin-top: 0.25rem; }
-  #share { height: 0.42rem; }
+  .bar:has(#boil) { height: 0.42rem; }
   #trouble { margin-top: 0.3rem; font-size: 0.78rem; }
   #laws { display: flex; flex-wrap: nowrap; overflow-x: auto; margin-top: 0.35rem; touch-action: pan-x; }
   #laws span { display: none; }

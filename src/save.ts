@@ -29,7 +29,9 @@ function load(): Save {
   const base = structuredClone(fresh);
   base.calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   try {
-    return { ...base, ...(JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Save>) };
+    const kept = { ...base, ...(JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Save>) };
+    // A night begun when heat still decided it cannot be finished now that people do.
+    return kept.run && !("passed" in kept.run) ? { ...kept, run: null, runDaily: null } : kept;
   } catch {
     return base; // corrupt or blocked storage: start clean
   }

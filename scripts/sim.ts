@@ -1,7 +1,7 @@
 /** Plays many runs with players of different skill, to see where the difficulty really is. Usage: bun sim.ts [runs] [skill,skill] */
 import { LAST_NIGHT } from "../src/content.ts";
 import type { LawId, MoveId } from "../src/content.ts";
-import { almost, cells, clone, glimpse, goalOf, newGame, square, step } from "../src/rules.ts";
+import { almost, cells, clone, glimpse, newGame, parOf, square, step } from "../src/rules.ts";
 import type { Action, State } from "../src/rules.ts";
 
 export type Bot = (s: State) => Action;
@@ -73,18 +73,21 @@ export const player = (who: Skill, rand: () => number): Bot => (s) => {
 if (import.meta.main) {
   const runs = Number(process.argv[2] ?? 40), rank = Number(process.env.RANK ?? 0), end = Number(process.env.END ?? LAST_NIGHT);
   for (const name of (process.argv[3]?.split(",") ?? ["novice", "casual", "reader"]) as Skill[]) {
-    const rand = lottery(7), bot = player(name, rand), by = Array.from({ length: end + 1 }, () => ({ heat: [] as number[], share: 0, chain: [] as number[], acts: 0, n: 0, full: 0 })), ends: number[] = [];
+    const rand = lottery(7), bot = player(name, rand), by = Array.from({ length: end + 1 }, () => ({ heat: [] as number[], share: 0, chain: [] as number[], acts: 0, n: 0, full: 0, won: 0, boil: 0, pass: [] as number[] })), ends: number[] = [];
     let wins = 0;
     for (let i = 0; i < runs; i++) {
       const s = newGame(1000 + i * 77, rank);
       while (s.phase !== "over" && !(s.phase === "won" && end <= LAST_NIGHT) && s.night <= end) {
-        const night = s.night, goal = goalOf(s), all = s.crowd.filter((p) => p.kind !== "guard").length, mine = () => s.crowd.filter((p) => p.act === 1).length;
-        let dancing = mine();
+        const night = s.night, par = parOf(s), all = s.crowd.filter((p) => p.kind !== "guard").length, mine = () => s.crowd.filter((p) => p.act === 1).length;
+        let dancing = mine(), heat = s.heat;
         for (const e of step(s, bot(s))) {
           const b = by[night]!;
+          if (e.t === "score") heat += e.heat;
           if (e.t === "wave" && e.act === 1) dancing = Math.min(all, dancing + e.who.length);
           else if (e.t === "score") b.acts++, b.chain.push(e.chain), (b.full += e.full ? 1 : 0);
-          else if (e.t === "dawn" || e.t === "flop") b.heat.push(process.env.RAW ? e.heat : e.heat / goal), (b.share += dancing / all), b.n++;
+          else if (e.t === "fever") b.boil++;
+          else if (e.t === "pass") b.pass.push(s.played || 4);
+          else if (e.t === "dawn" || e.t === "flop") (b.won += e.t === "dawn" ? 1 : 0), b.heat.push(process.env.RAW ? heat : heat / par), (b.share += dancing / all), b.n++;
         }
       }
       wins += s.phase === "won" || s.endless ? 1 : 0;
@@ -94,6 +97,9 @@ if (import.meta.main) {
     const mid = (a: number[], p = 0.5) => (a.length ? a.sort((x, y) => x - y)[Math.floor((a.length - 1) * p)]! : 0), show = (n: number) => (n >= 100 ? n.toFixed(0) : n.toFixed(1)).padStart(6), line = (title: string, f: (b: (typeof by)[number]) => number) => console.log(`   ${title.padEnd(14)}${by.slice(1).map((b) => show(b.n ? f(b) : 0)).join("")}`);
     console.log(`${name.padEnd(7)} win ${((wins / runs) * 100).toFixed(0).padStart(3)}%  ends ${mid(ends, 0.1)}/${mid(ends)}/${mid(ends, 0.9)}${end > LAST_NIGHT ? `  after winning ${[0.1, 0.25, 0.5, 0.75, 0.9].map((p) => mid(ends.filter((n) => n > LAST_NIGHT), p)).join("/")}` : ""}`);
     for (const p of [0.25, 0.5, 0.75]) line(`heat p${p * 100}`, (b) => mid(b.heat, p));
+    line("nights won %", (b) => (b.won / b.n) * 100);
+    line("boiling %", (b) => (b.boil / b.n) * 100);
+    line("acts to pass", (b) => b.pass.reduce((x, y) => x + y, 0) / b.pass.length);
     line("dancing %", (b) => (b.share / b.n) * 100);
     line("full houses %", (b) => (b.full / b.n) * 100);
     line("chain p50", (b) => mid(b.chain));

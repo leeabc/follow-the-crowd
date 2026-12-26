@@ -4,7 +4,7 @@ import { GLORY, gloryOf, LAWS, MOVES, TROUBLES } from "./content.ts";
 import type { LawId, MoveId } from "./content.ts";
 import { rgb } from "@leeabc/engine/math";
 import type { P3 } from "@leeabc/engine/math";
-import { cells, clone, crewOf, square, troubleOf } from "./rules.ts";
+import { cells, clone, crewOf, feverAt, parOf, square, troubleOf, turnout } from "./rules.ts";
 import type { Event, State, Why } from "./rules.ts";
 import { ACTS, GOLD, impact } from "./view/acts.ts";
 import { fmt } from "./view/hud.ts";
@@ -16,10 +16,10 @@ import type { Stage } from "./view/stage.ts";
 
 type Of<T extends Event["t"]> = Extract<Event, { t: T }>;
 const css = (c: P3) => `rgb(${c.map((v) => Math.round(255 * Math.min(1, v) ** (1 / 2.2))).join(" ")})`;
-/** Sixteenths of the music between one beat of a chain and the next: it starts out so that everybody can follow, and then takes off. */
-const stride = (n: number) => (n < 4 ? 4 : n < 8 ? 3 : n < 16 ? 2 : n < 40 ? 1 : 0.5);
+/** Sixteenths of the music between one beat and the next, by how long the chain is and how many of its beats are this act's own: every act starts out so that everybody can follow, and then takes off. */
+const stride = (n: number, own: number) => (own < 3 ? 4 : own < 6 ? 3 : n < 16 ? 2 : n < 40 ? 1 : 0.5);
 /** What a factor is called when the crowd is counted. */
-const REASONS: Record<Exclude<Why, LawId>, string> = { press: "記者", boss: "收服對手", lantern: "天燈", all: "全場一起跳", luck: "神明保佑" };
+const REASONS: Record<Exclude<Why, LawId>, string> = { press: "記者", boss: "收服對手", lantern: "天燈", all: "全場一起跳", early: "提早滿場", luck: "神明保佑" };
 const reason = (why: Why) => (why in REASONS ? REASONS[why as keyof typeof REASONS] : LAWS[why as LawId].name);
 /** Half as thick as a wooden block is: how high its middle lies, whichever side is down. */
 const LIE = 0.155;
@@ -28,7 +28,8 @@ export class Director {
   /** Tonight as far as it has been shown: the rules are always a whole act ahead of the picture. */
   private seen!: State;
   private heat = 0;
-  private goal = 1;
+  /** Heat of a good night. */
+  private par = 1;
   /** The act that is being shown, and when its next beat is due. */
   private move: MoveId = "stomp";
   private due = 0;
@@ -38,19 +39,19 @@ export class Director {
   constructor(private stage: Stage, private hud: Hud) {}
 
   /** Takes up the count where a night stands. */
-  begin(s: State, goal: number) {
+  begin(s: State) {
     const st = this.stage;
     this.note(s);
     this.heat = s.heat;
-    this.goal = goal;
-    st.glory = gloryOf(s.heat, goal);
+    this.par = parOf(s);
+    this.shine();
     st.trouble = troubleOf(s);
     st.lamps = 1;
     st.chill = 0;
     st.view = "play";
     this.hud.curtain(false);
-    this.hud.gauge(0, goal);
-    this.hud.gauge(this.heat, goal);
+    this.hud.gauge(0, this.par);
+    this.hud.gauge(this.heat, this.par);
     this.count();
     this.weigh();
   }
@@ -58,8 +59,11 @@ export class Director {
   note(s: State) {
     this.seen = clone(s);
   }
-  aimFor(goal: number) {
-    this.goal = goal;
+  /** How splendid the night is: as hot as it has become, and never dull while it boils. */
+  private shine() {
+    const { seen, stage: st } = this;
+    st.people.boil = (seen.flow?.chain ?? seen.chain) >= feverAt(seen);
+    st.glory = Math.max(gloryOf(this.heat, this.par), st.people.boil ? 2 : 0);
   }
 
   /** Lights the cells at everybody's feet. A light flies there from whoever has just begun to dance beside them. */
@@ -82,10 +86,10 @@ export class Director {
   }
   /** Tells music, panels and lamps how the crowd is divided. */
   private weigh() {
-    const all = this.seen.crowd.filter((p) => p.kind !== "guard"), mine = all.filter((p) => p.act === 1).length, rival = all.filter((p) => p.act === 2).length;
-    setCrowd(mine / all.length, rival / all.length);
-    this.hud.crowd(mine, rival, all.length, crewOf(this.seen));
-    this.stage.party = mine / all.length;
+    const { mine, all, line } = turnout(this.seen), rival = this.seen.crowd.filter((p) => p.act === 2).length;
+    setCrowd(mine / all, rival / all);
+    this.hud.crowd(mine, rival, all, line);
+    this.stage.party = mine / all;
   }
   /** These have begun to dance. */
   private join(who: readonly number[], beat: number) {
@@ -119,7 +123,9 @@ export class Director {
         case "capture": await this.capture(e); break;
         case "stall": await this.stall(e); break;
         case "push": await this.shove(e); break;
+        case "fever": await this.fever(); break;
         case "score": await this.score(e); break;
+        case "pass": await this.pass(events[i + 1]?.t === "dawn", s.turns); break;
         case "drift": this.drift(e.who); await st.wait(0.3); break;
         case "rival": await this.rival(e); break;
         case "dawn": await this.dawn(e); break;
@@ -136,7 +142,7 @@ export class Director {
   private async act(e: Of<"move">, next: Event | undefined) {
     const me = this.turnOf, st = this.stage, { people } = st, fresh = new Set(next?.t === "wave" ? next.who : []);
     this.move = e.move;
-    this.seen.flow = { move: e.move, chain: 0, since: 0, pushed: false, moved: 0, captured: 0, swayed: {} };
+    this.seen.flow = { move: e.move, chain: this.seen.chain, from: this.seen.chain, since: 0, pushed: false, moved: 0, captured: 0, swayed: {} };
     people.hint = null;
     this.hud.cry(MOVES[e.move].name);
     let warm = false;
@@ -164,7 +170,7 @@ export class Director {
     if (next?.t === "wave") {
       if (fresh.size) this.join([...fresh], 1);
       this.seen.flow.chain = next.beat;
-      this.hud.count(next.beat, next.crew, css(hueOf(next.beat)));
+      this.tell(next.beat, next.crew);
       sfx.beat(next.beat, next.who.length, false);
       this.specials(next.who);
       this.heed(next.warmed);
@@ -179,14 +185,14 @@ export class Director {
     const me = this.turnOf, st = this.stage, { people, sparks } = st, many = e.who.length, n = e.beat, c = hueOf(n);
     if (!pushed && this.due > st.time) await st.wait(this.due - st.time);
     if (me !== this.turnOf) return;
-    this.due = Math.max(this.due, st.time) + stride(n) * grid().step;
+    this.due = Math.max(this.due, st.time) + stride(n, n - this.seen.flow!.from) * grid().step;
     let x = 0, z = 0;
     for (const i of e.who) {
       const b = people.list[i]!;
       x += b.x / many;
       z += b.z / many;
     }
-    if (!pushed) people.launch(e.who, x, z, Math.min(1.15, 0.42 + n * 0.035));
+    if (!pushed) people.launch(e.who, x, z, Math.min(1.15, 0.42 + n * 0.02));
     for (const i of e.who) {
       const b = people.list[i]!, mate = this.seen.crowd[i]!.mate;
       if (many < 16 || Math.random() < 16 / many) pop(sparks, b.x, b.z, c, many < 7 ? 1 : 0);
@@ -201,7 +207,7 @@ export class Director {
     this.heed(e.warmed);
     st.ring(x, z, c, 0.55 + Math.min(0.7, many * 0.05), 11 + Math.min(9, n * 0.5));
     if (many > 3) spray(sparks, x, z, c, Math.min(1500, many * 70), 0.8 + Math.min(0.6, n * 0.03));
-    this.hud.count(n, e.crew, css(c));
+    this.tell(n, e.crew);
     sfx.beat(n, many, false);
     st.shake(Math.min(0.3, 0.05 + many * 0.012));
     st.punch(Math.min(0.6, 0.1 + n * 0.025));
@@ -213,6 +219,36 @@ export class Director {
     st.shake(0.25);
     for (let i = 0; i < Math.min(5, n / 5); i++) void st.wait(i * 0.12).then(() => (sfx.firework(), st.rocket(hue(n + i * 1.4), 0.9 + n * 0.015)));
     confetti(sparks, x, z, 10 + n * 2, 3);
+  }
+  /** How long the chain is by now, and how far from boiling. */
+  private tell(chain: number, crew: number) {
+    this.hud.count(chain, crew, css(hueOf(chain)));
+    this.hud.simmer(chain, feverAt(this.seen));
+  }
+  /** The square boils: a light goes on at everybody's feet, and there is no holding them back. */
+  private async fever() {
+    const me = this.turnOf, st = this.stage, { people, sparks } = st;
+    this.shine();
+    sfx.ascend(4);
+    sfx.cheer(1);
+    this.hud.herald("沸騰！", "每個人都少等 1 個", "#ff8a3a", 1.9);
+    st.freeze(0.08);
+    st.punch(1);
+    st.shake(0.5);
+    st.strike(0.35);
+    st.slow = 0.35;
+    for (let i = 0; i < 3; i++) void st.wait(i * 0.05).then(() => st.ring(0, 0, [2.6, 0.8 + i * 0.3, 0.2], 0.85, 26));
+    this.count();
+    for (const b of people.list) if (b.act !== 1) (b.lit = 0), Math.random() < 0.3 && people.think(b, "alarm");
+    for (let i = 0; i < 26; i++) {
+      const a = Math.random() * 6.283, k = Math.sqrt(Math.random());
+      pillar(sparks, Math.cos(a) * st.people.round[0] * k, Math.sin(a) * st.people.round[1] * k, [2.6, 0.8, 0.16], 0.7 + Math.random() * 0.6, 4 + Math.random() * 3);
+    }
+    await st.wait(0.34);
+    if (me !== this.turnOf) return;
+    st.slow = 1;
+    await st.wait(0.3);
+    this.due = st.time;
   }
   /** Some have to wait for one neighbour fewer from now on. */
   private heed(warmed: readonly number[]) {
@@ -246,7 +282,7 @@ export class Director {
     const st = this.stage, flow = this.seen.flow!;
     flow.chain = e.chain;
     this.hud.word(e.seat, `${reason(e.why)}　連鎖 +${e.by}`, "good", 1.2);
-    this.hud.count(e.chain, crewOf(this.seen), css(hueOf(e.chain)));
+    this.tell(e.chain, crewOf(this.seen));
     sfx.milestone(e.chain);
     st.punch(0.3);
     this.count();
@@ -321,7 +357,7 @@ export class Director {
 
   /** Two numbers run into each other. */
   private async score(e: Of<"score">) {
-    const me = this.turnOf, st = this.stage, { hud } = this, k = Math.min(1, e.heat / this.goal);
+    const me = this.turnOf, st = this.stage, { hud } = this, k = Math.min(1, e.heat / this.par);
     this.resume();
     if (!e.heat) return hud.settle();
     if (e.full) await this.full();
@@ -353,15 +389,28 @@ export class Director {
     await sum.bank();
     sfx.bank();
     this.heat += e.heat;
-    st.glory = gloryOf(this.heat, this.goal);
-    hud.gauge(this.heat, this.goal);
+    this.shine();
+    hud.gauge(this.heat, this.par);
     hud.settle();
     await st.wait(0.25);
+    this.seen.chain = this.seen.flow!.chain;
     this.seen.flow = null;
+  }
+  /** Eight in ten dance, and the night is won. Whoever got everybody at once has been told already. */
+  private async pass(over: boolean, left: number) {
+    const st = this.stage;
+    this.hud.won(true);
+    if (over) return;
+    sfx.goal();
+    this.hud.herald("過關！", `還有 ${left} 招，盡情跳`, "#ffd76a", 1.9);
+    for (let i = 0; i < 5; i++) void st.wait(i * 0.14).then(() => (sfx.firework(), st.rocket(hue(i * 1.3), 1.05)));
+    confetti(st.sparks, 0, 0, 120, st.people.round[0]);
+    await st.wait(1.3);
   }
   /** Not one of them is left standing. */
   private async full() {
     const st = this.stage, { hud } = this;
+    hud.settle();
     hud.curtain(true);
     sfx.full();
     st.freeze(0.1);
@@ -423,17 +472,18 @@ export class Director {
 
   // ---- the end of a night ----
 
-  /** Hot enough: whoever still stood about cannot help it any more, and the whole square goes off together. */
+  /** The night is won: whoever still stood about cannot help it any more, and the whole square goes off together. */
   private async dawn(e: Of<"dawn">) {
-    const st = this.stage, { people } = st, tier = gloryOf(e.heat, e.goal), { name, c } = GLORY[tier - 1]!, rest = people.list.flatMap((b, i) => (b.act !== 1 && b.kind !== "guard" && b.who !== "boss" ? [i] : []));
+    const st = this.stage, { people } = st, { tier } = e, { name, c } = GLORY[tier - 1] ?? { name: "過關", c: "#ffd76a" }, rest = people.list.flatMap((b, i) => (b.act !== 1 && b.kind !== "guard" && b.who !== "boss" ? [i] : []));
     this.hud.curtain(true);
+    this.hud.won(true);
     st.view = "feast";
     if (tier > 1) sfx.ascend(tier);
     else sfx.goal();
     sfx.cheer(0.6 + tier * 0.1);
     for (const i of rest) void st.wait(Math.hypot(people.list[i]!.x, people.list[i]!.z) * 0.05).then(() => (people.join([i], "rockets", 3 + (i % 9)), people.launch([i], 0, 0, 0.8)));
     void st.tween(0.8, (k) => (st.party = Math.max(st.party, k)));
-    this.hud.herald(name, [tier > 1 ? `目標的 ${GLORY[tier - 1]!.at} 倍，多一樣可以選` : "今晚過關", e.spare ? `剩 ${e.spare} 招，明晚多推 ${e.spare} 次` : ""].filter(Boolean).join("　"), c, 2.4);
+    this.hud.herald(name, [tier > 4 ? "可以拿三樣" : tier > 2 ? "可以拿兩樣" : tier ? "多一樣可以選" : "", e.spare ? `明晚多推 ${e.spare} 次` : ""].filter(Boolean).join("　"), c, 2.4);
     for (let i = 0; i < 3 + tier * 2; i++) void st.wait(0.1 + i * 0.2).then(() => (sfx.firework(), st.rocket(i % 2 || tier < 4 ? st.gloryColour(tier) : hue(i * 1.7), 0.9 + tier * 0.1)));
     confetti(st.sparks, 0, 0, 60 + tier * 40, people.round[0]);
     await st.wait(2.5);
@@ -445,7 +495,7 @@ export class Director {
     const st = this.stage;
     sfx.flop(e.flops);
     this.hud.curtain(true);
-    this.hud.herald("冷場了", `還差 ${fmt(e.goal - e.heat)} 熱度`, "#8fb4ff", 2);
+    this.hud.herald("冷場了", `還差 ${e.short} 個人`, "#8fb4ff", 2);
     st.people.react("sad", 0, 0, 60, 3);
     void st.tween(0.8, (k) => ((st.chill = 0.75 * k), (st.lamps = 1 - 0.45 * k)));
     await st.wait(1.4);
@@ -479,8 +529,8 @@ export class Director {
     const st = this.stage, trouble = troubleOf(s);
     st.hour = Math.min(0.9, 0.1 + s.night * 0.06);
     st.show(s, true);
-    this.begin(s, this.goal);
-    this.hud.herald(`第 ${s.night} 晚`, trouble ? `${TROUBLES[trouble].name}：${TROUBLES[trouble].text}` : `${s.turns} 招內，熱度衝到 ${fmt(this.goal)}`, trouble ? "#9fb6ff" : "#ffcf7a", trouble ? 2.4 : 1.8);
+    this.begin(s);
+    this.hud.herald(`第 ${s.night} 晚`, trouble ? `${TROUBLES[trouble].name}：${TROUBLES[trouble].text}` : `${s.turns} 招內，讓 ${turnout(s).line} 個人跳起來`, trouble ? "#9fb6ff" : "#ffcf7a", trouble ? 2.4 : 1.8);
     if (trouble) sfx.trouble(trouble);
     await st.wait(1);
   }

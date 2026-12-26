@@ -1,8 +1,8 @@
-/** Everything written over the picture: the night, the heat still needed, who dances, the acts, and words that hang over the square. */
-import { FLOPS, GLORY, gloryOf, LAWS, MOVES, TROUBLE_EVERY, TROUBLES } from "../content.ts";
+/** Everything written over the picture: the night, who dances and how many have to, the chain, the acts, and words that hang over the square. */
+import { FLOPS, GLORY, gloryOf, LAWS, MOVES, PASS, TROUBLE_EVERY, TROUBLES } from "../content.ts";
 import type { LawId, MoveId } from "../content.ts";
 import type { Who } from "../gfx/models/people.ts";
-import { troubleOf } from "../rules.ts";
+import { feverAt, parOf, troubleOf } from "../rules.ts";
 import type { State } from "../rules.ts";
 import { diagram, ICON } from "./icons.ts";
 import type { Stage } from "./stage.ts";
@@ -23,7 +23,7 @@ export class Hud {
   private bubble = $("#bubble");
   private chain = $("#chain");
   private tags: Tag[] = [];
-  private shown = { now: 0, target: 0, goal: 1, mine: 0, rival: 0, atMine: 0, atRival: 0 };
+  private shown = { now: 0, target: 0, par: 1, mine: 0, rival: 0, boil: 0, atMine: 0, atRival: 0, atBoil: 0 };
   private written = "";
   /** Step of splendour the gauge stands on. */
   private step = 0;
@@ -34,10 +34,12 @@ export class Hud {
     $("#flops").innerHTML = Array.from({ length: FLOPS }, () => `<i>${ICON.cold}</i>`).join("");
     $("#menu").innerHTML = ICON.gear;
     $("#folk").innerHTML = ICON.people;
+    $("#stars").innerHTML = GLORY.map(({ c }) => `<u style="--c:${c}"></u>`).join("");
+    this.board.style.setProperty("--at", `${PASS * 100}%`);
   }
 
   /** Redraws the panels from the state. */
-  sync(s: State, goal: number, held: number | null) {
+  sync(s: State, held: number | null) {
     const trouble = troubleOf(s), next = Math.ceil((s.night + 1) / TROUBLE_EVERY) * TROUBLE_EVERY, coming = troubleOf(s, next);
     $("#night").textContent = `第 ${s.night} 晚`;
     $("#trouble").innerHTML = trouble ? `<b>${TROUBLES[trouble].name}</b>${TROUBLES[trouble].text}` : coming && next - s.night <= 2 ? `第 ${next} 晚<b>${TROUBLES[coming].name}</b>${TROUBLES[coming].text}` : "";
@@ -45,7 +47,9 @@ export class Hud {
     this.flops(s.flops);
     $("#laws").innerHTML = (s.luck > 1 ? `<li class="luck"><b>神明保佑</b><i>×${s.luck.toLocaleString("zh-TW", { maximumFractionDigits: 1 })}</i><span>所有熱度都乘上</span></li>` : "") +
       (Object.entries(s.laws) as [LawId, number][]).filter(([id, n]) => n && id !== "cheer").map(([id, n]) => `<li title="${LAWS[id].text}"><b>${LAWS[id].name}</b>${n > 1 ? `<i>×${n}</i>` : ""}<span>${LAWS[id].text}</span></li>`).join("");
-    this.shown.goal = goal;
+    this.shown.par = parOf(s);
+    this.simmer(s.chain, feverAt(s));
+    this.won(s.passed);
     this.cards.innerHTML = s.hand.map((id, i) => `<button class="card${held === i ? " held" : ""}" data-i="${i}"><span class="art"><canvas width="240" height="240" data-who="${id}"></canvas>${diagram(id)}</span><span class="what"><b>${MOVES[id].name}</b><small>${MOVES[id].text}</small></span></button>`).join("");
     this.pictures(this.cards);
     this.left(s.turns, s.pushes);
@@ -87,17 +91,32 @@ export class Hud {
 
   // ---- heat ----
 
-  gauge(now: number, goal: number) {
+  gauge(now: number, par: number) {
     this.shown.target = now;
-    this.shown.goal = goal;
+    this.shown.par = par;
     if (now === 0) this.shown.now = this.step = 0;
   }
-  /** How many dance with you and with the rival, and what your side counts for. */
-  crowd(mine: number, rival: number, all: number, crew: number) {
+  /** How many dance with you and with the rival, and how many it takes. */
+  crowd(mine: number, rival: number, all: number, line: number) {
     this.shown.mine = mine / all;
     this.shown.rival = rival / all;
     $("#mine").innerHTML = `<b>${mine}</b>／${all} 人在跳`;
-    $("#crew").innerHTML = `人氣 <b>${fmt(crew)}</b>`;
+    if (!this.board.classList.contains("won")) $("#line").textContent = `${line} 人過關`;
+  }
+  /** How long the chain is, and how far from setting the square boiling. */
+  simmer(chain: number, at: number) {
+    const hot = chain >= at;
+    this.shown.boil = Math.min(1, chain / at);
+    this.board.classList.toggle("hot", hot);
+    $("#fever").innerHTML = hot ? "沸騰！每人少等 1 個" : `連鎖 <b>${chain}</b>／${at} 沸騰`;
+  }
+  /** Whether enough of them have danced. */
+  won(yes: boolean) {
+    const { classList } = this.board;
+    if (yes && !classList.contains("won")) this.cheer();
+    classList.toggle("won", yes);
+    document.body.classList.toggle("won-tonight", yes);
+    if (yes) $("#line").textContent = "過關了！";
   }
   private cheer() {
     this.board.classList.remove("cheer");
@@ -120,7 +139,7 @@ export class Hud {
     const el = this.chain, digit = $("b", el);
     el.classList.add("on");
     el.style.setProperty("--c", c);
-    el.style.setProperty("--size", String(Math.min(1.7, 0.9 + chain * 0.03)));
+    el.style.setProperty("--size", String(Math.min(1.3, 0.85 + chain * 0.01)));
     digit.textContent = String(chain);
     $("small", el).innerHTML = `人氣 ${fmt(crew)}`;
     digit.classList.toggle("beat");
@@ -210,20 +229,21 @@ export class Hud {
     s.now = Math.abs(d) < Math.max(0.6, s.target * 0.001) ? s.target : s.now + d * soft;
     s.atMine += (s.mine - s.atMine) * soft;
     s.atRival += (s.rival - s.atRival) * soft;
+    s.atBoil += (s.boil - s.atBoil) * soft;
     // Touching the page only when a number has changed leaves the frame to the picture.
-    const seen = `${s.now},${s.goal},${s.atMine.toFixed(3)},${s.atRival.toFixed(3)}`;
+    const seen = `${s.now},${s.par},${s.atMine.toFixed(3)},${s.atRival.toFixed(3)},${s.atBoil.toFixed(3)}`;
     if (seen === this.written) return;
     this.written = seen;
     $("#now").textContent = fmt(s.now);
-    $("#goal").textContent = `／${fmt(s.goal)}`;
     $("#ours").style.transform = `scaleX(${s.atMine.toFixed(4)})`;
     $("#theirs").style.transform = `scaleX(${s.atRival.toFixed(4)})`;
-    // The bar fills towards the next step, then begins again in that step's colour.
-    const step = gloryOf(s.now, s.goal), next = GLORY[step], from = step ? GLORY[step - 1]!.at * s.goal : 0, to = next ? next.at * s.goal : from * 2, part = (v: number) => Math.max(0, Math.min(1, (v - from) / (to - from))).toFixed(4);
-    $("#got").style.transform = `scaleX(${part(s.now)})`;
-    this.board.style.setProperty("--g", step ? GLORY[step - 1]!.c : "");
+    $("#boil").style.transform = `scaleX(${s.atBoil.toFixed(4)})`;
+    const step = gloryOf(s.now, s.par);
+    if (step === this.step) return;
     if (step > this.step) this.cheer();
     this.step = step;
+    this.board.style.setProperty("--g", step ? GLORY[step - 1]!.c : "");
+    [...$("#stars").children].forEach((e, i) => e.classList.toggle("on", i < step));
   }
 
   /** Parts of the window the panels cover, for the camera to stay clear of. */

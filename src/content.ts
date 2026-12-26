@@ -67,13 +67,14 @@ export const LAST_NIGHT = SIZES.length;
 /** Night on which somebody of a kind comes for the first time: one new face at a time. */
 export const DEBUT: Partial<Record<Kind | "boss", number>> = { stiff: 2, boss: 3, pair: 4, star: 5, elder: 6, band: 7, press: 8, rebel: 9, guard: 10 };
 /**
- * Who comes, by night: shares of the whole crowd in percent; everyone else is plain. With a little more than a third of quick ones a dance goes through
- * the whole square by itself. The crowd stays just short of that, so it takes a good place, a push, and before long a few fashions of your own.
+ * Who comes, by night: shares of the whole crowd in percent; everyone else is plain. Before it boils a dance has to die out in a crowd like this, or
+ * the first act would carry through the whole square; once everybody waits for one neighbour fewer nothing can stop it. The later the night and the
+ * higher the rank, the fewer are quick to follow and the more are shy.
  */
-export const mixOf = (night: number): Partial<Record<Kind, number>> => {
-  const n = Math.min(night, 40), late = Math.max(0, n - 2), on = (k: Kind, share: number) => (n >= DEBUT[k]! ? share : 0);
+export const mixOf = (night: number, rank = 0): Partial<Record<Kind, number>> => {
+  const hard = Math.min(1.7, Math.max(0, Math.min(1, (night - 2) / 10) + 0.09 * rank + 0.03 * Math.max(0, night - LAST_NIGHT))), on = (k: Kind, share: number) => (night >= DEBUT[k]! ? share : 0);
   return {
-    kid: 8, easy: (n < 3 ? 16 : 19) - Math.min(6, late * 0.3), stiff: on("stiff", 8 + Math.min(18, late * 1.1)), elder: on("elder", 3 + Math.min(8, (n - 6) * 0.5)),
+    kid: night < 3 ? 8 : 6, easy: night < 3 ? 14 : Math.max(1, 12 - 7 * hard), stiff: on("stiff", 15 + 29 * hard), elder: on("elder", 3 + Math.min(8, (night - 6) * 0.5)),
     pair: on("pair", 5), star: on("star", 2), band: on("band", 2.5), press: on("press", 2), rebel: on("rebel", 4), guard: on("guard", 2),
   };
 };
@@ -82,24 +83,28 @@ export const PRESS = 3;
 export const CAPTURE = 5;
 /** Beats a sky lantern starts out with. */
 export const LANTERN = 4;
-/** What an act is multiplied by when nobody is left standing. */
+/** Share of the crowd that has to dance before the acts run out. Nothing else is asked of anybody. */
+export const PASS = 0.8;
+/** Beats of the chain, night by night, after which the square boils: from then on everybody waits for one neighbour fewer, and even rebels give in. */
+export const FEVERS = [12, 18, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60] as const;
+/** What an act is multiplied by when nobody is left standing; every act not needed for it counts once more. */
 export const FULL = 2;
-/** Heat a night has to reach, measured against how bots of different skill really do. */
-export const GOALS = [350, 800, 1400, 2400, 3900, 5500, 7700, 10800, 15000, 20000, 26000, 31500] as const;
-/** How far a night went beyond what was asked. */
+/** Heat of a good night. It decides what a night is worth, never whether it is won. */
+export const PARS = [2000, 4000, 7000, 10000, 15000, 20000, 28000, 36000, 50000, 62000, 75000, 90000] as const;
+/** How hot a night was, by how many times the heat of a good one, and what everybody brings along for it. Later gifts come on top of earlier ones. */
 export const GLORY = [
-  { at: 1, name: "夠熱了", c: "#ffb347" },
-  { at: 2, name: "沸騰", c: "#ff6b5e" },
-  { at: 4, name: "瘋了", c: "#ff5ecb" },
-  { at: 8, name: "失控", c: "#8f7bff" },
-  { at: 16, name: "傳說", c: "#7ff3ff" },
+  { at: 1, name: "熱場", c: "#ffb347", gift: "多一樣可以選" },
+  { at: 2, name: "發燙", c: "#ff6b5e", gift: "明晚多推 1 次" },
+  { at: 4, name: "瘋了", c: "#ff5ecb", gift: "可以拿兩樣" },
+  { at: 8, name: "失控", c: "#8f7bff", gift: "明晚多推 2 次" },
+  { at: 16, name: "傳說", c: "#7ff3ff", gift: "可以拿三樣" },
 ] as const;
-export const gloryOf = (heat: number, goal: number) => GLORY.filter((g) => heat >= goal * g.at).length;
-/** After the last night more is asked for every night, and every night a little more than that. */
+export const gloryOf = (heat: number, par: number) => GLORY.filter((g) => heat >= par * g.at).length;
+/** After the last night a good night is hotter every night, and every night a little more than that; and more and more people have seen it all and wait for one more. */
 export const ENDLESS = 1.08;
 export const STEEPER = 1.006;
+export const WEARY = 0.05;
 export const MAX_RANK = 8;
-export const RANK_STEP = 1.15;
 
 export type LawId =
   | "school" | "swarm" | "kids" | "idol" | "respect" | "revolt" | "edge" | "lovers" | "spark" | "finale" | "gossip" | "boom" | "scoop" | "encore" | "echo"
@@ -120,10 +125,10 @@ export const LAWS: Record<LawId, LawDef> = {
   boom: { name: "炸場", text: "一拍有 8 人以上跟，連鎖多 +1", max: 2 },
   scoop: { name: "頭條", text: "記者變多，連鎖再 +2", max: 2, who: "press" },
   encore: { name: "安可", text: "每晚多一招", max: 2 },
-  echo: { name: "回音", text: "連鎖到 8 以上，熱度 ×1.5", max: 3 },
+  echo: { name: "回音", text: "沸騰的時候，熱度 ×1.5", max: 3 },
   mood: { name: "好心情", text: "隨和的人少等 1 個", max: 1 },
   thaw: { name: "破冰", text: "怕尷尬的人少等 1 個", max: 2, who: "stiff" },
-  trend: { name: "跟風", text: "第 8 拍以後，每個人都少等 1 個（再拿提早 2 拍）", max: 3 },
+  trend: { name: "跟風", text: "早 4 拍沸騰", max: 3 },
   party: { name: "街頭派對", text: "街頭藝人變多，影響到第二圈", max: 1, who: "band" },
   hand: { name: "貴人", text: "每晚多推 1 次", max: 3 },
   heave: { name: "用力推", text: "每推一把，連鎖多 +2", max: 2 },
@@ -154,8 +159,8 @@ export const TROUBLE_IDS = Object.keys(TROUBLES) as TroubleId[];
 export const TROUBLE_EVERY = 4;
 
 /**
- * The crowd cannot grow beyond everybody, while what is asked for grows for ever. From this night on the temple offers a way out:
- * two wooden blocks are thrown, and the gods say yes, laugh, or say no. It is never the last chance that is put at stake.
+ * People get harder to please for ever. From this night on the temple offers help: two wooden blocks are thrown, and the gods say yes, laugh, or say no.
+ * It is never the last chance that is put at stake.
  */
 export const ASK_FROM = 15;
 export const ASK_EVERY = 3;
@@ -174,7 +179,7 @@ export const SECRETS: Record<SecretId, { name: string; hint: string; done: strin
   all: { name: "一呼百應", hint: "讓所有人都跳", done: "全場一起跳" },
   once: { name: "一招就夠", hint: "只用一招，就讓全場都跳", done: "第一招就帶動全場" },
   lantern: { name: "星星之火", hint: "一盞燈，能點亮多少人？", done: "一盞天燈，帶起 40 個人" },
-  long: { name: "停不下來", hint: "一招能傳多遠？", done: "一招連鎖到 20" },
+  long: { name: "停不下來", hint: "一招能傳多遠？", done: "一招連了 20 拍" },
   shove: { name: "臨門一腳", hint: "快斷的時候，別太早放棄", done: "推一把，又連了 6 拍" },
   late: { name: "最後一刻", hint: "別太早放棄對手", done: "用最後一招收服對手" },
   both: { name: "一箭雙鵰", hint: "對手多的時候，機會也多", done: "一招收服兩個對手" },
@@ -185,5 +190,5 @@ export const SECRETS: Record<SecretId, { name: string; hint: string; done: strin
   clean: { name: "從不冷場", hint: "一次都別失手", done: "十二個晚上，沒有一次冷場" },
   thrice: { name: "連三聖筊", hint: "神明連續答應三次", done: "連擲三個聖筊" },
   cat: { name: "貓不從眾", hint: "廣場上有誰，怎麼樣都不跟？", done: "你摸了那隻誰也不跟的貓" },
-  legend: { name: "傳說的一晚", hint: "熱度衝到最高", done: "熱度是目標的 16 倍" },
+  legend: { name: "傳說的一晚", hint: "熱度衝到最高", done: "一個晚上，熱度衝到「傳說」" },
 };

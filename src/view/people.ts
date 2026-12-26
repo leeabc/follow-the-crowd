@@ -312,6 +312,8 @@ export class People {
   energy = 0;
   party = 0;
   rain = false;
+  /** Nobody can stand still any more. */
+  boil = false;
   /** Whether anybody can see what stands at people's feet. */
   dark = false;
   /** Places of a stick its light is seen in. */
@@ -616,8 +618,8 @@ export class People {
       b.face = Math.max(-0.9, Math.min(0.9, b.face + between(-0.5, 0.5)));
       if (Math.random() < 0.02) this.think(b, "talk", 0.8);
     }
-    if (b.kind === "rebel" && b.have > 2) DANCES.sulk(o, t, 0);
-    else if (!this.dark && b.have && b.need - b.have === 1) DANCES.eager(o, t, 0);
+    if (b.kind === "rebel" && b.have > 2 && !this.boil) DANCES.sulk(o, t, 0);
+    else if (this.boil || (!this.dark && b.have && b.need - b.have === 1)) DANCES.eager(o, t, 0);
     else if (b.kind === "stiff" || b.kind === "guard" || b.kind === "elder") o.lo = o.ro = 0.04;
     // All eyes on the one who is about to begin.
     if (eye && eye !== b) {
@@ -645,7 +647,7 @@ export class People {
     // Whoever follows the other one is no longer quite there.
     if (b.act === 2) return b.who === "boss" ? "sly" : "dizzy";
     if (b.act === 1) return b.since < 0.9 ? "dazzled" : JOY[(Math.floor(this.beat / 8 + b.phase) + Math.floor(b.coat * 8)) % JOY.length]!;
-    if (b.kind === "rebel" && b.have > 2) return "cross";
+    if (b.kind === "rebel" && b.have > 2 && !this.boil) return "cross";
     if (!this.dark && b.have && b.need - b.have === 1) return "dazzled";
     if (!b.kind && this.party > 0.3) return JOY[(Math.floor(this.beat / 8) + Math.floor(b.coat * 8)) % JOY.length]!;
     return b.dull > 0.4 && b.hair < 0.5 ? "shy" : FACES[b.who] ?? "calm";
@@ -716,7 +718,7 @@ export class People {
       if (b.act === 1) this.mark(b.x, b.z, 0.92, 0, b.glow, (0.34 + 0.34 * beat) * b.light);
       else if (b.act === 2) this.mark(b.x, b.z, 0.46, 3, RIVAL, (b.who === "boss" ? 0 : 0.62) * b.light);
       if (b.act !== 1 && b.need && b.kind && b.kind !== "guard" && !this.dark && (!b.act || b.who === "boss")) {
-        const c = b.who === "boss" ? RIVAL : INKS[b.kind], fresh = Math.max(0, 1 - b.lit * 3), shut = b.kind === "rebel" && b.have > 2;
+        const c = b.who === "boss" ? RIVAL : INKS[b.kind], fresh = Math.max(0, 1 - b.lit * 3), shut = b.kind === "rebel" && b.have > 2 && !this.boil;
         this.mark(b.x, b.z, (b.who === "boss" ? 0.95 : 0.5) * (1 + 0.16 * fresh), 8 + 8 * b.need + (shut ? 0 : Math.min(7, b.have, b.need)), c, (shut ? 0.2 : b.who === "boss" ? 1.6 : 1) * (1 + 0.9 * fresh));
       }
       if (asked?.has(i)) this.mark(b.x, b.z, 0.62 + 0.1 * beat, 5, [1.6, 0.85, 0.12], 0.55);
